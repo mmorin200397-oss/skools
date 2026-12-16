@@ -211,6 +211,188 @@ test("DC-12 : A est refusé hors de sa classe et sur une requête de tous les é
   assert.strictEqual((await requeteTousLesEleves(A.jeton)).statut, 403, "requête sur tous les élèves");
 });
 
+// ---------- Tranche 2 : réglages et évaluations (DC-22, DC-23, DC-25, DC-31) ----------
+// Valeur JS → valeur REST de Firestore.
+function enRest(v) {
+  if (v === null) return { nullValue: null };
+  if (typeof v === "string") return texte(v);
+  if (typeof v === "boolean") return { booleanValue: v };
+  if (typeof v === "number") return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(enRest) } };
+  return { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enRest(x)])) } };
+}
+// Chemin de champ REST : un segment qui n'est pas un simple identifiant va entre accents graves (`gs-a-001`).
+const segment = (s) => (/^[A-Za-z_][A-Za-z_0-9]*$/.test(s) ? s : "`" + s.replace(/[`\\]/g, (c) => "\\" + c) + "`");
+const SUPPRIMER = Symbol("supprimer");
+
+// Comme updateDoc(ref, chemin1, valeur1, …) : seuls les champs nommés changent ; SUPPRIMER = deleteField().
+function ecrireChamps(chemin, paires, jeton) {
+  const champs = {};
+  for (const [segments, v] of paires) {
+    if (v === SUPPRIMER) continue;
+    let ici = champs;
+    segments.forEach((s, i) => {
+      if (i === segments.length - 1) ici[s] = enRest(v);
+      else ici = (ici[s] ??= { mapValue: { fields: {} } }).mapValue.fields;
+    });
+  }
+  const ecriture = {
+    update: { name: nomComplet(chemin), fields: champs },
+    updateMask: { fieldPaths: paires.map(([segments]) => segments.map(segment).join(".")) },
+    currentDocument: { exists: true },
+  };
+  return appel(`${BASE}:commit`, { methode: "POST", jeton, corps: { writes: [ecriture] } });
+}
+
+// Comme updateDoc(ref, "masquees", arrayUnion(...)) ou arrayRemove(...).
+function transformerListe(chemin, champ, valeurs, jeton, { retirer = false } = {}) {
+  const transformation = { fieldPath: champ, [retirer ? "removeAllFromArray" : "appendMissingElements"]: { values: valeurs.map(enRest) } };
+  const ecriture = { transform: { document: nomComplet(chemin), fieldTransforms: [transformation] }, currentDocument: { exists: true } };
+  return appel(`${BASE}:commit`, { methode: "POST", jeton, corps: { writes: [ecriture] } });
+}
+
+// Taille d'un document selon la formule de Firestore (cloud.google.com/firestore/docs/storage-size).
+const octets = (s) => Buffer.byteLength(s, "utf8");
+function tailleValeur(v) {
+  if (v === null || typeof v === "boolean") return 1;
+  if (typeof v === "number") return 8;
+  if (typeof v === "string") return octets(v) + 1;
+  if (Array.isArray(v)) return v.reduce((t, x) => t + tailleValeur(x), 0);
+  return Object.entries(v).reduce((t, [k, x]) => t + octets(k) + 1 + tailleValeur(x), 0);
+}
+const tailleDocument = (chemin, champs, { avecCreeLe = true } = {}) =>
+  chemin.split("/").reduce((t, s) => t + octets(s) + 1, 16) + tailleValeur(champs) + (avecCreeLe ? octets("creeLe") + 1 + 8 : 0) + 32;
+
+const champsLus = async (chemin, jeton) => (await lire(chemin, jeton)).json?.fields ?? {};
+const evalRest = (n, d) => ({ n, d, h: [] });
+let classeNouvelle; // classe de D, avec tous les nouveaux champs
+let eleveNote; // élève de D avec des évaluations
+
+test("DC-25 : un élève de la tranche 1 reçoit des évaluations, écrites par chemin de champ (US-4.3)", async () => {
+  assert.ok(eleveA, "l'élève de A n'existe pas");
+  const rep = await ecrireChamps(eleveA, [[["evals", "gs-langage-001"], evalRest("acquis", "2026-12-16")]], A.jeton);
+  assert.strictEqual(rep.statut, 200, JSON.stringify(rep.json));
+  const f = await champsLus(eleveA, A.jeton);
+  assert.strictEqual(f.evals.mapValue.fields["gs-langage-001"].mapValue.fields.n.stringValue, "acquis");
+  assert.strictEqual(f.prenom.stringValue, "Zoé-Lou", "le prénom n'a pas bougé");
+});
+
+test("DC-25 : renommer un élève sans évaluations et écrire un mois sur une classe { creeLe } sont acceptés (RD-5)", async () => {
+  const sansEvals = `${elevesA()}/sans-evals-${unique}`;
+  assert.strictEqual((await creer(sansEvals, { prenom: texte("Inès") }, A.jeton)).statut, 200);
+  assert.strictEqual((await ecrireChamps(sansEvals, [[["prenom"], "Inès B."]], A.jeton)).statut, 200);
+  const rep = await ecrireChamps(classeA(), [[["planning", "gs-langage-002"], [10, 11]]], A.jeton);
+  assert.strictEqual(rep.statut, 200, JSON.stringify(rep.json));
+  const f = await champsLus(classeA(), A.jeton);
+  assert.strictEqual(f.planning.mapValue.fields["gs-langage-002"].arrayValue.values.length, 2);
+  assert.ok(f.creeLe.timestampValue, "creeLe gardé");
+});
+
+test("DC-33 : un mois revenu au choix par défaut est retiré (deleteField)", async () => {
+  const rep = await ecrireChamps(classeA(), [[["planning", "gs-langage-002"], SUPPRIMER]], A.jeton);
+  assert.strictEqual(rep.statut, 200, JSON.stringify(rep.json));
+  const f = await champsLus(classeA(), A.jeton);
+  assert.ok(!f.planning.mapValue.fields?.["gs-langage-002"], "le mois est retiré");
+});
+
+test("US-4.3 et RD-3 : deux appareils de A qui ajoutent, masquent et notent chacun une compétence gardent tout", async () => {
+  const session2 = await auth("signInWithPassword", { email: A.mail, password: A.mdp, returnSecureToken: true });
+  assert.strictEqual(session2.statut, 200);
+  const jeton2 = session2.json.idToken;
+  const perso = (libelle) => ({ domaineId: "d1", sousDomaineId: null, libelle, exemple: "" });
+  // Chaque appareil écrit sans relire ce que l'autre vient d'écrire.
+  assert.strictEqual((await ecrireChamps(classeA(), [[["persos", "p_1"], perso("Ajoutée sur la tablette")]], A.jeton)).statut, 200);
+  assert.strictEqual((await ecrireChamps(classeA(), [[["persos", "p_2"], perso("Ajoutée sur le téléphone")]], jeton2)).statut, 200);
+  assert.strictEqual((await transformerListe(classeA(), "masquees", ["gs-langage-003"], A.jeton)).statut, 200);
+  assert.strictEqual((await transformerListe(classeA(), "masquees", ["gs-langage-004"], jeton2)).statut, 200);
+  assert.strictEqual((await ecrireChamps(eleveA, [[["evals", "gs-langage-005"], evalRest("mieux", "2026-12-16")]], A.jeton)).statut, 200);
+  assert.strictEqual((await ecrireChamps(eleveA, [[["evals", "gs-langage-006"], evalRest("acquis", "2026-12-16")]], jeton2)).statut, 200);
+  const classe = await champsLus(classeA(), A.jeton);
+  assert.deepStrictEqual(Object.keys(classe.persos.mapValue.fields).sort(), ["p_1", "p_2"]);
+  assert.deepStrictEqual(classe.masquees.arrayValue.values.map((v) => v.stringValue).sort(), ["gs-langage-003", "gs-langage-004"]);
+  const eleve = await champsLus(eleveA, A.jeton);
+  assert.deepStrictEqual(Object.keys(eleve.evals.mapValue.fields).sort(), ["gs-langage-001", "gs-langage-005", "gs-langage-006"]);
+  // Rétablir une compétence masquée (arrayRemove) laisse l'autre.
+  assert.strictEqual((await transformerListe(classeA(), "masquees", ["gs-langage-003"], jeton2, { retirer: true })).statut, 200);
+  const apres = await champsLus(classeA(), A.jeton);
+  assert.deepStrictEqual(apres.masquees.arrayValue.values.map((v) => v.stringValue), ["gs-langage-004"]);
+});
+
+test("DC-25 : une classe avec tous les nouveaux champs est acceptée", async () => {
+  const D = await inscrire("d");
+  classeNouvelle = { chemin: `instits/${D.uid}`, jeton: D.jeton, uid: D.uid };
+  assert.strictEqual((await creer(classeNouvelle.chemin, {}, D.jeton)).statut, 200);
+  const rep = await ecrireChamps(classeNouvelle.chemin, [
+    [["classe"], { nom: "x".repeat(80), annee: "2026-2027" }],
+    [["planning"], { "gs-langage-001": [9, 10], "gs-langage-002": [] }],
+    [["persos"], { p_1: { domaineId: "d1", sousDomaineId: "s1", libelle: "Ajoutée", exemple: "Ex" } }],
+    [["modifs"], { "gs-langage-003": { libelle: "Texte changé", exemple: "" } }],
+    [["masquees"], ["gs-langage-004"]],
+  ], D.jeton);
+  assert.strictEqual(rep.statut, 200, JSON.stringify(rep.json));
+  eleveNote = `instits/${D.uid}/eleves/note-${unique}`;
+  assert.strictEqual((await creer(eleveNote, { prenom: texte("Noé") }, D.jeton)).statut, 200);
+  assert.strictEqual((await ecrireChamps(eleveNote, [[["evals", "gs-langage-001"], evalRest("acquis", "2026-12-16")]], D.jeton)).statut, 200);
+});
+
+test("EG-1 et RD-8 : un élève de 320 compétences à 10 niveaux d'historique est accepté et pèse moins de 500 Ko", async () => {
+  assert.ok(classeNouvelle, "la classe de D n'existe pas");
+  const h = Array.from({ length: 10 }, (_, i) => ({ n: "quelques-erreurs", d: `2026-11-${String(i + 10).padStart(2, "0")}` }));
+  const evals = Object.fromEntries(Array.from({ length: 320 }, (_, i) =>
+    [`gs-langage-${String(i + 1).padStart(3, "0")}`, { n: "quelques-erreurs", d: "2026-12-16", h }]));
+  const chemin = `instits/${classeNouvelle.uid}/eleves/gros-${unique}`;
+  assert.strictEqual((await creer(chemin, { prenom: texte("x".repeat(40)) }, classeNouvelle.jeton)).statut, 200);
+  const rep = await ecrireChamps(chemin, [[["evals"], evals]], classeNouvelle.jeton);
+  assert.strictEqual(rep.statut, 200, JSON.stringify(rep.json));
+  const taille = tailleDocument(chemin, { prenom: "x".repeat(40), evals });
+  console.log(`EG-1 : élève de 320 compétences à 10 niveaux d'historique = ${taille} octets`);
+  assert.ok(taille < 500_000, `${taille} octets`);
+});
+
+test("DC-25 : champ inconnu, mauvais type et texte trop long refusés", async () => {
+  assert.ok(classeNouvelle, "la classe de D n'existe pas");
+  const { chemin, jeton } = classeNouvelle;
+  const refus = async (paires, quoi, doc = chemin) => assert.strictEqual((await ecrireChamps(doc, paires, jeton)).statut, 403, quoi);
+  await refus([[["pirate"], "x"]], "champ inconnu dans la classe");
+  await refus([[["persos"], ["x"]]], "persos en liste");
+  await refus([[["planning"], "x"]], "planning en texte");
+  await refus([[["modifs"], 3]], "modifs en nombre");
+  await refus([[["masquees"], { a: "x" }]], "masquees en table");
+  await refus([[["classe"], "GS"]], "classe en texte");
+  await refus([[["classe", "nom"], "x".repeat(81)]], "nom de classe de 81 caractères");
+  await refus([[["classe", "annee"], "x".repeat(21)]], "année de 21 caractères");
+  await refus([[["classe", "pirate"], "x"]], "champ inconnu dans classe");
+  await refus([[["evals"], "abîmé"]], "evals en texte", eleveNote);
+  await refus([[["pirate"], "x"]], "champ inconnu dans l'élève", eleveNote);
+  await refus([[["creeLe"], "2020"]], "creeLe changé", eleveNote);
+});
+
+test("DC-25 : nombre d'entrées borné (1 000 évaluations, mois, textes et masquées, 200 compétences ajoutées)", async () => {
+  assert.ok(classeNouvelle, "la classe de D n'existe pas");
+  const { chemin, jeton } = classeNouvelle;
+  const table = (n, f) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`gs-x-${i}`, f(i)]));
+  const statut = async (doc, paires) => (await ecrireChamps(doc, paires, jeton)).statut;
+  assert.strictEqual(await statut(eleveNote, [[["evals"], table(1000, () => evalRest("acquis", "2026-12-16"))]]), 200, "1 000 évaluations");
+  assert.strictEqual(await statut(eleveNote, [[["evals"], table(1001, () => evalRest("acquis", "2026-12-16"))]]), 403, "1 001 évaluations");
+  assert.strictEqual(await statut(chemin, [[["planning"], table(1001, () => [9])]]), 403, "1 001 mois");
+  assert.strictEqual(await statut(chemin, [[["modifs"], table(1001, () => ({ libelle: "x" }))]]), 403, "1 001 textes");
+  assert.strictEqual(await statut(chemin, [[["masquees"], Array.from({ length: 1001 }, (_, i) => `gs-x-${i}`)]]), 403, "1 001 masquées");
+  const persos = (n) => table(n, () => ({ domaineId: "d1", sousDomaineId: null, libelle: "x", exemple: "" }));
+  assert.strictEqual(await statut(chemin, [[["persos"], persos(200)]]), 200, "200 compétences ajoutées");
+  assert.strictEqual(await statut(chemin, [[["persos"], persos(201)]]), 403, "201 compétences ajoutées");
+});
+
+for (const [qui, jeton] of [["B", () => B.jeton], ["un visiteur non connecté", () => null]]) {
+  test(`US-3.2 : ${qui} ne lit ni n'écrit les nouveaux champs chez D (403)`, async () => {
+    assert.ok(classeNouvelle && eleveNote, "les documents de D n'existent pas");
+    assert.strictEqual((await lire(classeNouvelle.chemin, jeton())).statut, 403, "lecture de la classe");
+    assert.strictEqual((await lire(eleveNote, jeton())).statut, 403, "lecture d'un élève noté");
+    assert.strictEqual((await ecrireChamps(classeNouvelle.chemin, [[["planning", "gs-langage-001"], [9]]], jeton())).statut, 403, "écriture d'un mois");
+    assert.strictEqual((await ecrireChamps(eleveNote, [[["evals", "gs-langage-002"], evalRest("acquis", "2026-12-16")]], jeton())).statut, 403, "écriture d'une note");
+    assert.strictEqual((await transformerListe(classeNouvelle.chemin, "masquees", ["gs-langage-009"], jeton())).statut, 403, "masquer une compétence");
+  });
+}
+
 test("DC-12 : A supprime sa classe", async () => {
   const c = await inscrire("c");
   assert.strictEqual((await creer(`instits/${c.uid}`, {}, c.jeton)).statut, 200);

@@ -1,5 +1,5 @@
 rules_version = '2';
-// Skools : règles d'accès de la base (DC-12, DC-20). Tout ce qui n'est pas permis ici est refusé.
+// Skools : règles d'accès de la base (DC-12, DC-20, DC-25). Tout ce qui n'est pas permis ici est refusé.
 // Chaque collection a ses propres règles et son test (tests/auto/regles-acces.test.mjs).
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -8,23 +8,49 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == uid;
     }
 
-    // Élève : { prenom, creeLe }. Prénom obligatoire, pas fait que d'espaces, 40 caractères au plus.
-    function eleveValide() {
-      let d = request.resource.data;
-      return d.keys().hasOnly(['prenom', 'creeLe'])
-        && d.prenom is string
-        && d.prenom.trim().size() > 0
-        && d.prenom.size() <= 40;
+    // Texte facultatif d'une table : absent, ou texte de max caractères au plus.
+    function texteFacultatif(m, cle, max) {
+      return !(cle in m) || (m[cle] is string && m[cle].size() <= max);
     }
 
-    // Classe d'une instit : { creeLe }. Seule l'instit elle-même y a accès.
+    // Table facultative de max entrées au plus. Les règles n'ont pas de boucle : le contenu des entrées
+    // n'est pas vérifié (risque accepté, DC-29, choix 16).
+    function tableFacultative(d, cle, max) {
+      return !(cle in d) || (d[cle] is map && d[cle].size() <= max);
+    }
+
+    // Classe : { creeLe, classe: { nom, annee }, planning, persos, modifs, masquees } (DC-22, DC-25).
+    // Chaque champ facultatif est testé par « in » avant d'être lu : un document de la tranche 1 ({ creeLe }) reste valide.
+    function classeValide() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['creeLe', 'classe', 'planning', 'persos', 'modifs', 'masquees'])
+        && (!('classe' in d) || (d.classe is map
+          && d.classe.keys().hasOnly(['nom', 'annee'])
+          && texteFacultatif(d.classe, 'nom', 80)
+          && texteFacultatif(d.classe, 'annee', 20)))
+        && tableFacultative(d, 'planning', 1000)
+        && tableFacultative(d, 'modifs', 1000)
+        && tableFacultative(d, 'persos', 200)
+        && (!('masquees' in d) || (d.masquees is list && d.masquees.size() <= 1000));
+    }
+
+    // Élève : { prenom, creeLe, evals }. Prénom obligatoire, pas fait que d'espaces, 40 caractères au plus.
+    // evals : 1 000 entrées au plus (deux niveaux de programme après un changement de niveau, US-6.4).
+    function eleveValide() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['prenom', 'creeLe', 'evals'])
+        && d.prenom is string
+        && d.prenom.trim().size() > 0
+        && d.prenom.size() <= 40
+        && tableFacultative(d, 'evals', 1000);
+    }
+
+    // Classe d'une instit. Seule l'instit elle-même y a accès.
     match /instits/{uid} {
       allow get, list, delete: if estProprietaire(uid);
-      allow create: if estProprietaire(uid)
-        && request.resource.data.keys().hasOnly(['creeLe'])
+      allow create: if estProprietaire(uid) && classeValide()
         && request.resource.data.creeLe == request.time;
-      allow update: if estProprietaire(uid)
-        && request.resource.data.keys().hasOnly(['creeLe'])
+      allow update: if estProprietaire(uid) && classeValide()
         && request.resource.data.creeLe == resource.data.creeLe;
 
       // Un document par élève.

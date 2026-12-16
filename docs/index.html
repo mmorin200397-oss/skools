@@ -5,101 +5,78 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Skools</title>
 <meta name="description" content="Skools : suivi des compétences en maternelle, élève par élève.">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A2040" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="css/skools.css">
 <style>
-:root {
-  --papier: #F3F5FA; --feuille: #FFFFFF; --encre: #1C2856; --encre-douce: #566082;
-  --reglure: #D3D8EC; --marge: #E28C94; --focus: #2F5BD3; --erreur: #9E1C28; --erreur-fond: #FCE3E4;
-  --police: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --papier: #121730; --feuille: #1A2040; --encre: #E4E8F8; --encre-douce: #A3ABCB; --reglure: #2F3760;
-    --marge: #8E4652; --focus: #8FB0FF; --erreur: #FFB4B9; --erreur-fond: #4A1C25;
-  }
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; }
-body { background: var(--papier); color: var(--encre); font: 17px/1.45 var(--police); min-height: 100vh; }
-[hidden] { display: none !important; }
-main { max-width: 32rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-h1 { font-size: 1.9rem; margin: .5rem 0 1rem; letter-spacing: .01em; }
-h1::after { content: ""; display: block; width: 3rem; height: 3px; background: var(--marge); margin-top: .35rem; border-radius: 2px; }
-.feuille { background: var(--feuille); border: 1px solid var(--reglure); border-radius: 14px; padding: 1.25rem; }
-.onglets { display: flex; gap: .5rem; margin-bottom: 1rem; }
-.onglets button { flex: 1; background: transparent; color: var(--encre-douce); border: 2px solid var(--reglure); }
-.onglets button[aria-pressed="true"] { color: var(--encre); border-color: var(--encre); background: var(--papier); }
-label { display: block; font-weight: 600; margin: .9rem 0 .3rem; }
-input { width: 100%; min-height: 48px; padding: .6rem .8rem; font: inherit; color: inherit; background: var(--papier);
+/* Écrans de chargement et de connexion (tranche 1). Limités à .t1 : les écrans de la classe ont leur style (css/skools.css). */
+.t1 { height: 100%; overflow-y: auto; --erreur: #9E1C28; --erreur-fond: #FCE3E4; }
+@media (prefers-color-scheme: dark) { .t1 { --erreur: #FFB4B9; --erreur-fond: #4A1C25; } }
+.t1 .page { max-width: 32rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.t1 h1 { font-size: 1.9rem; margin: .5rem 0 1rem; letter-spacing: .01em; }
+.t1 h1::after { content: ""; display: block; width: 3rem; height: 3px; background: var(--marge); margin-top: .35rem; border-radius: 2px; }
+.t1 .carte { background: var(--feuille); border: 1px solid var(--reglure); border-radius: 14px; padding: 1.25rem; }
+.t1 .choix-compte { display: flex; gap: .5rem; margin-bottom: 1rem; }
+.t1 .choix-compte button { flex: 1; background: transparent; color: var(--encre-douce); border: 2px solid var(--reglure); }
+.t1 .choix-compte button[aria-pressed="true"] { color: var(--encre); border-color: var(--encre); background: var(--papier); }
+.t1 label { display: block; font-weight: 600; margin: .9rem 0 .3rem; }
+.t1 input { width: 100%; min-height: 48px; padding: .6rem .8rem; font: inherit; color: inherit; background: var(--papier);
   border: 2px solid var(--reglure); border-radius: 10px; }
-input:focus-visible, button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-button { min-height: 48px; min-width: 44px; padding: .6rem 1rem; font: inherit; font-weight: 600; border-radius: 10px;
+.t1 input:focus-visible, .t1 button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.t1 button { min-height: 48px; min-width: 44px; padding: .6rem 1rem; font: inherit; font-weight: 600; border-radius: 10px;
   border: 2px solid var(--encre); background: var(--encre); color: var(--feuille); cursor: pointer; }
-button:disabled { opacity: .55; cursor: wait; }
-button.secondaire { background: transparent; color: var(--encre); }
-.principal { width: 100%; margin-top: 1.2rem; }
-.aide { color: var(--encre-douce); font-size: .92rem; margin: .3rem 0 0; }
-.message { margin: 1rem 0 0; padding: .7rem .9rem; border-radius: 10px; background: var(--erreur-fond); color: var(--erreur); font-weight: 600; }
-.message:empty { display: none; }
-.entete { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-.entete p { margin: 0; color: var(--encre-douce); font-size: .95rem; overflow-wrap: anywhere; }
-.ajout { display: flex; gap: .5rem; align-items: flex-end; }
-.ajout div { flex: 1; }
-.ajout label { margin-top: 0; }
-#liste-eleves { list-style: none; padding: 0; margin: 1rem 0 0; }
-#liste-eleves li { padding: .75rem .25rem; border-bottom: 1px solid var(--reglure); overflow-wrap: anywhere; }
-#liste-eleves .attente { color: var(--encre-douce); font-size: .9rem; font-style: italic; }
-.vide { margin: 1rem 0 0; color: var(--encre-douce); }
+.t1 button:disabled { opacity: .55; cursor: wait; }
+.t1 .principal { width: 100%; margin-top: 1.2rem; }
+.t1 .aide { color: var(--encre-douce); font-size: .92rem; margin: .3rem 0 0; }
+.t1 .message { margin: 1rem 0 0; padding: .7rem .9rem; border-radius: 10px; background: var(--erreur-fond); color: var(--erreur); font-weight: 600; }
+.t1 .message:empty { display: none; }
+.t1 .attente { color: var(--encre-douce); }
 </style>
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
-<main>
-  <h1>Skools</h1>
+<div id="ecran-chargement" class="t1"><div class="page"><h1>Skools</h1><p class="attente">Chargement…</p></div></div>
 
-  <p id="ecran-chargement">Chargement…</p>
-
-  <!-- Écran compte : connexion ou création (US-1.1, US-1.3) -->
-  <section id="ecran-compte" class="feuille" hidden aria-labelledby="titre-compte">
-    <h2 id="titre-compte" hidden>Ton compte</h2>
-    <div class="onglets" role="group" aria-label="Choix">
-      <button type="button" id="onglet-connexion" aria-pressed="true">Se connecter</button>
-      <button type="button" id="onglet-inscription" aria-pressed="false">Créer un compte</button>
-    </div>
-    <form id="form-compte" novalidate>
-      <label for="mail">Adresse mail</label>
-      <input id="mail" name="mail" type="email" autocomplete="email" inputmode="email" required>
-      <label for="mdp">Mot de passe</label>
-      <input id="mdp" name="mdp" type="password" autocomplete="current-password" required>
-      <p class="aide" id="aide-mdp" hidden>8 caractères au moins.</p>
-      <button type="submit" class="principal" id="bouton-compte">Se connecter</button>
-      <p class="message" id="message-compte" role="alert"></p>
-    </form>
-  </section>
-
-  <!-- Écran classe : élèves de l'instit connectée (US-3.1, US-3.3) -->
-  <section id="ecran-classe" hidden aria-labelledby="titre-classe">
-    <div class="entete">
-      <p>Connectée : <span id="mail-connecte"></span></p>
-      <button type="button" class="secondaire" id="bouton-deconnexion">Se déconnecter</button>
-    </div>
-    <div class="feuille" style="margin-top:1rem">
-      <h2 id="titre-classe" style="margin-top:0">Ma classe</h2>
-      <form id="form-eleve" class="ajout" novalidate>
-        <div>
-          <label for="prenom">Prénom de l'élève</label>
-          <input id="prenom" name="prenom" type="text" autocomplete="off" autocapitalize="words" required>
-        </div>
-        <button type="submit">Ajouter</button>
+<!-- Écran compte : connexion ou création (US-1.1, US-1.3) -->
+<section id="ecran-compte" class="t1" hidden aria-labelledby="titre-compte">
+  <div class="page">
+    <h1>Skools</h1>
+    <div class="carte">
+      <h2 id="titre-compte" hidden>Ton compte</h2>
+      <div class="choix-compte" role="group" aria-label="Choix">
+        <button type="button" id="onglet-connexion" aria-pressed="true">Se connecter</button>
+        <button type="button" id="onglet-inscription" aria-pressed="false">Créer un compte</button>
+      </div>
+      <form id="form-compte" novalidate>
+        <label for="mail">Adresse mail</label>
+        <input id="mail" name="mail" type="email" autocomplete="email" inputmode="email" required>
+        <label for="mdp">Mot de passe</label>
+        <input id="mdp" name="mdp" type="password" autocomplete="current-password" required>
+        <p class="aide" id="aide-mdp" hidden>8 caractères au moins.</p>
+        <button type="submit" class="principal" id="bouton-compte">Se connecter</button>
+        <p class="message" id="message-compte" role="alert"></p>
       </form>
-      <p class="message" id="message-classe" role="alert"></p>
-      <p class="vide" id="classe-vide" hidden>Ta classe est vide. Ajoute ton premier élève.</p>
-      <ul id="liste-eleves"></ul>
     </div>
-  </section>
+  </div>
+</section>
 
-  <noscript><p>Skools a besoin de JavaScript pour fonctionner.</p></noscript>
-</main>
+<!-- Écrans de la classe (tranche 2), repris de l'ancienne version : dessinés par js/ecrans.js -->
+<div id="app" hidden>
+  <header id="entete" class="seyes marge">
+    <div class="entete-titre">
+      <span id="nom-classe"></span>
+      <span class="entete-annee" id="entete-annee"></span>
+    </div>
+    <div id="etat-sauvegarde" aria-live="polite"></div>
+  </header>
+  <div id="bandeaux"></div>
+  <main id="contenu" tabindex="-1"><div class="vue"><p class="chargement">Chargement…</p></div></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <nav id="onglets" aria-label="Sections de l'appli"></nav>
+</div>
+<dialog id="feuille" class="feuille" aria-labelledby="feuille-titre"></dialog>
+<dialog id="confirmation" class="confirm" aria-labelledby="confirm-titre"></dialog>
+
+<noscript><p>Skools a besoin de JavaScript pour fonctionner.</p></noscript>
 </body>
 </html>

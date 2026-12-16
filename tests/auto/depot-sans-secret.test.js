@@ -48,10 +48,13 @@ test("EG-5 : ni .env, ni journal de firebase-tools, ni cache .firebase dans le d
   assert.deepStrictEqual(fautifs, []);
 });
 
-test("DC-16 : aucun innerHTML ni outerHTML dans le code de la page", () => {
+// DC-26 (tranche 2) : les écrans repris de l'ancienne version dessinent du HTML en texte, dans ecrans.js seulement,
+// chaque texte passant par esc() (testé dans logique.test.mjs). Ailleurs, textContent seulement.
+test("DC-16 et DC-26 : innerHTML et outerHTML seulement dans ecrans.js", () => {
   const dossier = path.join(RACINE, "docs", "js");
   const fichiers = fs.existsSync(dossier) ? fs.readdirSync(dossier).filter((f) => f.endsWith(".js")) : [];
-  assert.ok(fichiers.length > 0, "docs/js/ ne contient aucun fichier");
-  const fautifs = fichiers.filter((f) => /\b(innerHTML|outerHTML|insertAdjacentHTML)\b/.test(fs.readFileSync(path.join(dossier, f), "utf8")));
+  assert.ok(fichiers.includes("ecrans.js"), "docs/js/ecrans.js manque");
+  const fautifs = fichiers.filter((f) => f !== "ecrans.js"
+    && /\b(innerHTML|outerHTML|insertAdjacentHTML)\b/.test(fs.readFileSync(path.join(dossier, f), "utf8")));
   assert.deepStrictEqual(fautifs, []);
 });

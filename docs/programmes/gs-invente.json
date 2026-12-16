@@ -1,0 +1,68 @@
+{
+  "programme": {
+    "titre": "Petit programme d'essai de Grande Section, inventé pour Skools",
+    "note": "Compétences écrites pour les essais de la tranche 2 (DC-27). Les vrais programmes de l'équipe arrivent en tranche 5."
+  },
+  "domaines": [
+    {
+      "id": "gs-langage",
+      "nom": "Parler, écouter, découvrir l'écrit",
+      "court": "Langage",
+      "sousDomaines": [
+        {
+          "id": "gs-langage-oral",
+          "nom": "À l'oral",
+          "competences": [
+            { "id": "gs-langage-001", "libelle": "Raconter un moment de sa journée à un camarade", "periodes": [1] },
+            { "id": "gs-langage-002", "libelle": "Poser une question pour obtenir une information", "periodes": [2, 3] },
+            { "id": "gs-langage-003", "libelle": "Réciter une comptine apprise en classe", "periodes": [1, 2, 3, 4, 5], "exemple": "Chaque matin, un élève dit la comptine de la semaine devant le groupe." }
+          ]
+        },
+        {
+          "id": "gs-langage-ecrit",
+          "nom": "Vers l'écrit",
+          "competences": [
+            { "id": "gs-langage-004", "libelle": "Reconnaître son prénom parmi d'autres étiquettes", "periodes": [1] },
+            { "id": "gs-langage-005", "libelle": "Écrire son prénom en lettres capitales", "periodes": [2] },
+            { "id": "gs-langage-006", "libelle": "Entendre la première syllabe d'un mot", "periodes": [3] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gs-nombres",
+      "nom": "Nombres, formes et grandeurs",
+      "court": "Nombres",
+      "sousDomaines": [
+        {
+          "id": "gs-nombres-quantites",
+          "nom": "Quantités",
+          "competences": [
+            { "id": "gs-nombres-001", "libelle": "Dire combien il y a d'objets jusqu'à cinq", "periodes": [1] },
+            { "id": "gs-nombres-002", "libelle": "Comparer deux tas de jetons sans les compter", "periodes": [2] },
+            { "id": "gs-nombres-003", "libelle": "Compléter une boîte pour avoir dix billes", "periodes": [4, 5], "exemple": "Jeu de la boîte : il manque des billes, l'élève dit combien en ajouter." }
+          ]
+        },
+        {
+          "id": "gs-nombres-formes",
+          "nom": "Formes",
+          "competences": [
+            { "id": "gs-nombres-004", "libelle": "Trier des pièces selon leur forme", "periodes": [3] },
+            { "id": "gs-nombres-005", "libelle": "Reproduire un assemblage de cinq cubes", "periodes": [4] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gs-corps",
+      "nom": "Bouger et s'exprimer avec son corps",
+      "court": "Corps",
+      "competences": [
+        { "id": "gs-corps-001", "libelle": "Lancer un sac de graines dans un cerceau", "periodes": [2] },
+        { "id": "gs-corps-002", "libelle": "Suivre un parcours d'obstacles sans aide", "periodes": [3, 4] },
+        { "id": "gs-corps-003", "libelle": "Danser en suivant le rythme d'un tambourin", "periodes": [5] },
+        { "id": "gs-corps-004", "libelle": "Attendre son tour pendant un jeu collectif", "periodes": [1, 2, 3, 4, 5] }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "_note": "Forme des données en ligne de la tranche 1, figée pour la tranche 2 (DC-22). Données inventées.",
+  "classe": { "creeLe": "2026-12-16T08:00:00Z" },
+  "eleves": [
+    { "id": "k2Lm9QeT4vXa1BcD7fGh", "prenom": "Zoé", "creeLe": "2026-12-16T08:05:00Z" },
+    { "id": "P0oI9uY8tR7eW6qA5sDf", "prenom": "élodie", "creeLe": "2026-12-16T08:06:00Z" },
+    { "id": "mN1bV2cX3zL4kJ5hG6fD", "prenom": "Arthur", "creeLe": "2026-12-16T08:07:00Z" },
+    { "id": "aQ1sW2dE3rF4tG5yH6uJ", "prenom": "Zoe", "creeLe": "2026-12-16T08:04:00Z" }
+  ]
+}

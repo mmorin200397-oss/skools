@@ -1,0 +1,1913 @@
+// Skools, tranche 2 : les écrans de l'ancienne version (Élèves, fiche, Évaluer, Programme, Mois, Réglages), branchés sur le compte.
+// Recopiés par un script depuis l'ancienne page, jamais retapés (DC-28) ; le script reste hors du dépôt, car il lit l'ancienne version.
+// Affichage : du HTML en texte, dans ce fichier seulement, chaque texte venu de la base ou de la saisie passant par esc() (DC-26).
+// Données : lues par deux abonnements, écrites geste par geste par enregistrer() (DC-23, DC-24, DC-33), via donnees.js.
+import {
+  NIVEAUX, IDS_NIVEAUX, MOIS, esc, ordreMois, aujourdhui, couper, egal,
+  etatDepuisDocs, ecrituresEntre, nouvelleEvaluation, verifierPrenom, verifierPrenoms, MESSAGE_PAR_DEFAUT,
+} from "./logique.js";
+
+/* =====================================================================
+   Libellés et constantes (modifiables ici)
+   ===================================================================== */
+// libelle : texte des listes déroulantes ; court : initiales des boutons « un geste » (Évaluer la classe) ; aide : sens du niveau.
+// « Mieux » = en progrès depuis la semaine dernière, pas encore acquis : il ne compte pas dans les acquises.
+const titreNiveau = o => o.aide ? `${o.libelle} : ${o.aide}` : o.libelle;
+const LIBELLE_NIVEAU = Object.fromEntries(NIVEAUX.map(n => [n.id, n.libelle]));
+const ORDRE_BARRE = ["acquis", "quelques-erreurs", "mieux", "entrainement", "pas-acquis", ""];
+/* Périodes du programme (indicatives) : mois correspondants */
+const PERIODES = { 1: [9, 10], 2: [11, 12], 3: [1, 2], 4: [3, 4], 5: [5, 6] };
+function textePeriodes(ps) {
+  if (!ps || !ps.length) return "";
+  if (ps.length === 5) return "Toute l'année";
+  const noms = ps.map(p => `P${p}`).join(", ");
+  const mois = ps.flatMap(p => PERIODES[p]).map(n => infoMois(n).court.toLowerCase()).join(", ");
+  return `${ps.length > 1 ? "Périodes" : "Période"} ${noms} (${mois})`;
+}
+const NIVEAUX_CLASSE = [
+  { id: "PS", libelle: "Petite section", dispo: false },
+  { id: "MS", libelle: "Moyenne section", dispo: false },
+  { id: "GS", libelle: "Grande section", dispo: true },
+];
+const ONGLETS = [
+  { id: "eleves", libelle: "Élèves" }, { id: "programme", libelle: "Programme" },
+  { id: "mois", libelle: "Mois" }, { id: "reglages", libelle: "Réglages" },
+];
+const NB_COULEURS_DOMAINE = 8;
+
+/* =====================================================================
+   Outils
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const idSur = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
+const sansAccents = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const pluriel = (n, un, plusieurs) => `${n} ${n > 1 ? plusieurs : un}`;
+const copie = x => JSON.parse(JSON.stringify(x));
+const infoMois = n => MOIS.find(m => m.n === n) || MOIS[0];
+const majuscule = s => s.charAt(0).toUpperCase() + s.slice(1);
+function dateCourte(iso) {
+  const [y, m, d] = String(iso || "").split("-").map(Number);
+  if (!y || !m || !d) return "";
+  try { return new Date(y, m - 1, d).toLocaleDateString("fr-FR", { day: "numeric", month: "short" }); }
+  catch { return `${d}/${m}`; }
+}
+/* Coupe un texte sur une limite de mot et ajoute « … » */
+function moisParDefaut() { const m = new Date().getMonth() + 1; return (m === 7 || m === 8) ? 9 : m; }
+function nouvelId(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+const svg = (p, cls = "ic") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${p}</svg>`;
+const ICONES = {
+  eleves: svg('<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5c.7-3.3 2.8-5.2 5.5-5.2s4.8 1.9 5.5 5.2"/><circle cx="16.8" cy="9.3" r="2.5"/><path d="M15.9 14.4c2.5-.2 4.3 1.4 4.8 4.3"/>'),
+  programme: svg('<path d="M12 6.8C9.3 5 6.3 4.6 3.5 5.4v12.8c2.8-.8 5.8-.4 8.5 1.4 2.7-1.8 5.7-2.2 8.5-1.4V5.4c-2.8-.8-5.8-.4-8.5 1.4z"/><path d="M12 6.8v12.8"/>'),
+  mois: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
+  reglages: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>'),
+  gauche: svg('<path d="M14.5 5.5 8 12l6.5 6.5"/>'),
+  droite: svg('<path d="M9.5 5.5 16 12l-6.5 6.5"/>'),
+  bas: svg('<path d="M6 9.5l6 6 6-6"/>'),
+  haut: svg('<path d="M6 14.5l6-6 6 6"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  points: svg('<circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/>', "ic plein"),
+  pointsV: svg('<circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/>', "ic plein"),
+  loupe: svg('<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>'),
+  coche: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+  croix: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
+  telephone: svg('<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>'),
+  horsLigne: svg('<path d="M7.5 18h10a3.5 3.5 0 0 0 .6-6.95A5.5 5.5 0 0 0 7.6 9.6 4.2 4.2 0 0 0 7.5 18z"/><path d="M4 4l16 16"/>'),
+  partager: svg('<path d="M12 3.5v11M8 7.5l4-4 4 4"/><path d="M7 11H5.5v9.5h13V11H17"/>'),
+  ajouterCarre: svg('<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7M8.5 12h7"/>'),
+};
+
+/* =====================================================================
+   État
+   ===================================================================== */
+/* Ce que l'enseignante a changé dans le programme par défaut : textes (modifs) et compétences masquées */
+
+const estVide = () => !state.eleves.length && !Object.keys(state.planning).length && !state.persos.length
+  && !Object.keys(state.modifs).length && !state.masquees.length;
+
+const ui = {
+  pret: false,
+  onglet: "eleves",
+  mois: moisParDefaut(),
+  sous: { eleves: null, programme: null, mois: null, reglages: null },
+  filtreFiche: "mois",
+  ficheNonEvaluees: false,
+  ficheReplies: new Set(),
+  ficheOuvertsTout: new Set(),
+  legendeOuverte: false,
+  progOuverts: new Set(),
+  choixOuverts: new Set(),
+  rechercheChoix: "",
+  textesOuverts: new Set(),
+  recherche: "",
+  scroll: {},
+  formPerso: null,
+  apresFermeture: null,
+};
+/* Gardes contre les touchers fantômes : après la fermeture d'une feuille (feuilleJusqua), après un changement
+   d'écran (vueJusqua, hors barre d'outils et onglets), et double toucher sur le même bouton (400 ms). */
+const gardes = { feuilleJusqua: 0, vueJusqua: 0, dernier: null, dernierT: 0 };
+
+/* =====================================================================
+   Programme embarqué -> catalogue filtré par niveau de classe
+   ===================================================================== */
+const PROG = { meta: {}, domaines: [], erreur: "" };
+let CAT = { domaines: [], tousDomaines: [], comps: new Map(), liste: [] };
+
+function construireCatalogue() {
+  const niveau = state.classe.niveau || "GS";
+  const pourNiveau = n => !Array.isArray(n) || !n.length || n.includes(niveau);
+  const domaines = [], comps = new Map(), masquees = [], periodesDe = new Map(), ordreSource = [];
+  const cache = new Set(state.masquees || []);
+  PROG.domaines.forEach((d, i) => {
+    if (!d || typeof d !== "object") return;
+    const dom = { id: String(d.id ?? `domaine-${i}`), nom: String(d.nom || d.court || "Domaine"), court: String(d.court || d.nom || "Domaine"), couleur: i % NB_COULEURS_DOMAINE, sous: [] };
+    const sousBruts = Array.isArray(d.sousDomaines) ? d.sousDomaines.slice() : [];
+    if (Array.isArray(d.competences)) sousBruts.unshift({ id: `${dom.id}-general`, nom: "", competences: d.competences });
+    sousBruts.forEach((s, j) => {
+      if (!s || typeof s !== "object") return;
+      const sd = { id: String(s.id ?? `${dom.id}-${j}`), nom: String(s.nom || ""), comps: [] };
+      (Array.isArray(s.competences) ? s.competences : []).forEach(c => {
+        if (!c || c.id == null) return;
+        const id = String(c.id);
+        if (comps.has(id) || !pourNiveau(c.niveaux)) return;
+        const libelleOrig = String(c.libelle || c.court || "");
+        const exempleOrig = typeof c.exemple === "string" ? c.exemple : "";
+        const m = (state.modifs || {})[id] || {};
+        const libelle = m.libelle ?? libelleOrig;
+        const comp = {
+          id, libelle, court: m.libelle ?? String(c.court || libelleOrig), domaine: dom, sous: sd, perso: false,
+          exemple: m.exemple ?? exempleOrig,
+          origine: { libelle: libelleOrig, exemple: exempleOrig },
+          modifiee: m.libelle !== undefined || m.exemple !== undefined,
+          periodes: Array.isArray(c.periodes) ? c.periodes.filter(p => PERIODES[p]) : [],
+        };
+        periodesDe.set(id, comp.periodes);
+        ordreSource.push(comp);
+        if (cache.has(id)) { masquees.push(comp); return; }
+        sd.comps.push(comp); comps.set(id, comp);
+      });
+      dom.sous.push(sd);
+    });
+    domaines.push(dom);
+  });
+  for (const p of state.persos) {
+    if (!pourNiveau(p.niveaux) || comps.has(p.id)) continue;
+    let dom = domaines.find(d => d.id === p.domaineId);
+    if (!dom) {
+      dom = domaines.find(d => d.id === "__autres");
+      if (!dom) { dom = { id: "__autres", nom: "Autres compétences", court: "Autres", couleur: domaines.length % NB_COULEURS_DOMAINE, sous: [] }; domaines.push(dom); }
+    }
+    let sd = p.sousDomaineId ? dom.sous.find(s => s.id === p.sousDomaineId) : null;
+    if (!sd) {
+      sd = dom.sous.find(s => s.id === "__perso");
+      if (!sd) { sd = { id: "__perso", nom: "Compétences personnalisées", comps: [] }; dom.sous.push(sd); }
+    }
+    const comp = { id: p.id, libelle: p.libelle, court: p.court || p.libelle, domaine: dom, sous: sd, perso: true, exemple: p.exemple || "", periodes: [] };
+    sd.comps.push(comp); comps.set(p.id, comp);
+  }
+  const liste = [];
+  for (const d of domaines) for (const s of d.sous) for (const c of s.comps) liste.push(c);
+  CAT = { domaines: domaines.filter(d => d.sous.some(s => s.comps.length)), tousDomaines: domaines, comps, liste, masquees, periodesDe, moisDefautDe: repartirPeriodes(ordreSource) };
+}
+/* Mois par défaut : dans chaque domaine, les compétences d'une période (dans l'ordre du programme) sont coupées en deux,
+   la première moitié au 1er mois de la période, la seconde au 2e. Une compétence sur plusieurs périodes reçoit un mois par période.
+   Quand un domaine a un nombre impair de compétences, le surplus va tantôt au 1er mois, tantôt au 2e, pour équilibrer.
+   Calcul sur tout le programme d'origine (masquées comprises) : masquer une compétence ne déplace pas les autres. */
+function repartirPeriodes(comps) {
+  const res = new Map(), groupes = new Map(), surplus = {};
+  for (const c of comps) {
+    if (!c.periodes.length || c.periodes.length >= 5) continue;
+    for (const p of c.periodes) {
+      const cle = `${c.domaine.id}|${p}`;
+      if (!groupes.has(cle)) groupes.set(cle, { p, comps: [] });
+      groupes.get(cle).comps.push(c.id);
+    }
+  }
+  for (const { p, comps: ids } of groupes.values()) {
+    let n1 = Math.floor(ids.length / 2);
+    if (ids.length % 2) { surplus[p] = !surplus[p]; if (surplus[p]) n1++; }
+    ids.forEach((id, i) => {
+      if (!res.has(id)) res.set(id, []);
+      res.get(id).push(PERIODES[p][i < n1 ? 0 : 1]);
+    });
+  }
+  for (const [id, ms] of res) res.set(id, triMois(ms));
+  return res;
+}
+
+/* Planning : un mois de la période du programme par compétence s'applique par défaut (voir repartirPeriodes) ; state.planning ne garde
+   que les choix de l'enseignante (un tableau, éventuellement vide, remplace le défaut). Les compétences « toute l'année » n'ont pas de mois par défaut. */
+const triMois = ms => [...new Set(ms)].sort((a, b) => ordreMois(a) - ordreMois(b));
+const moisDefaut = id => (CAT.moisDefautDe && CAT.moisDefautDe.get(id)) || [];
+const toutelAnnee = c => !c.perso && c.periodes && c.periodes.length === 5;
+const aUnChoix = id => Object.prototype.hasOwnProperty.call(state.planning, id);
+const moisDe = id => aUnChoix(id) ? state.planning[id] : moisDefaut(id);
+function fixerMois(id, ms) {
+  const v = triMois(ms);
+  const d = moisDefaut(id);
+  if (v.length === d.length && v.every((m, i) => m === d[i])) delete state.planning[id];
+  else state.planning[id] = v;
+}
+const programmeeEn = (id, m) => moisDe(id).includes(m);
+const programmeeJusqua = (id, m) => moisDe(id).some(x => ordreMois(x) <= ordreMois(m));
+function compsFiltre(f) {
+  if (f === "tout") return CAT.liste;
+  if (f === "mois") return CAT.liste.filter(c => programmeeEn(c.id, ui.mois));
+  return CAT.liste.filter(c => programmeeJusqua(c.id, ui.mois));
+}
+const evalDe = (eid, cid) => (state.evals[eid] && state.evals[eid][cid]) || null;
+const niveauDe = (eid, cid) => (evalDe(eid, cid) || {}).n || "";
+function repartition(niveaux) {
+  const r = Object.fromEntries(NIVEAUX.map(n => [n.id, 0]));
+  for (const n of niveaux) r[n] = (r[n] || 0) + 1;
+  return r;
+}
+const nbAcquis = r => r.acquis;
+
+/* =====================================================================
+   Stockage local : IndexedDB, sinon localStorage, sinon mémoire
+   ===================================================================== */
+
+/* =====================================================================
+   Synchronisation : capacité « db » (compte) ou appareil
+   ===================================================================== */
+
+/* Sur l'appareil : un enregistrement « classe » + un par élève (« evals_<id>ʼ) ; on n'écrit que ce qui a changé. */
+
+/* Toute modification passe par ici : cache local + écriture groupée */
+
+/* Applique les documents du compte sur l'état, sans toucher aux documents modifiés localement */
+
+/* =====================================================================
+   Modifications de l'état
+   ===================================================================== */
+
+/* =====================================================================
+   Morceaux d'interface
+   ===================================================================== */
+function barreHTML(r, etiquette = "") {
+  const total = NIVEAUX.reduce((s, n) => s + r[n.id], 0);
+  if (!total) return `<span class="barre barre-vide" aria-hidden="true"></span>`;
+  const desc = NIVEAUX.filter(n => r[n.id]).map(n => `${n.libelle} : ${r[n.id]}`).join(", ");
+  return `<span class="barre" role="img" aria-label="${esc((etiquette ? etiquette + ". " : "") + desc)}">${ORDRE_BARRE.filter(id => r[id]).map(id => `<i class="s-${id || "vide"}" data-v="${r[id]}"></i>`).join("")}</span>`;
+}
+function appliquerBarres(racine = document) {
+  racine.querySelectorAll(".barre i[data-v]").forEach(i => { i.style.flexGrow = i.dataset.v; });
+}
+function compteursHTML(r, avecVides = true) {
+  return `<div class="compteurs">${NIVEAUX.slice().reverse().filter(n => r[n.id] && (avecVides || n.id)).map(n => `<span class="compteur n-${n.id || "vide"}">${esc(n.libelle)} <b>${r[n.id]}</b></span>`).join("")}</div>`;
+}
+function legendeHTML() {
+  return `<div class="legende" aria-hidden="true">${ORDRE_BARRE.map(id => `<span><i class="s-${id || "vide"}"></i>${esc(LIBELLE_NIVEAU[id])}</span>`).join("")}</div>`;
+}
+function selectNiveau(id, n, eid, cid, etiquette) {
+  return `<span class="niv" data-n="${n}"><select id="${esc(id)}" data-role="niveau" data-eleve="${esc(eid)}" data-comp="${esc(cid)}" aria-label="${esc(etiquette)}">${NIVEAUX.map(o => `<option value="${o.id}"${o.id === n ? " selected" : ""}>${esc(o.libelle)}</option>`).join("")}</select>${ICONES.bas}</span>`;
+}
+function badgesMois(id) {
+  return moisDe(id).map(m => `<span class="badge-mois${m === ui.mois ? " actuel" : ""}">${infoMois(m).court}</span>`).join("");
+}
+function barreOutils(gauche, droite = "") {
+  return `<div class="barre-outils"><div class="barre-outils-int">${gauche}${droite}</div></div>`;
+}
+function boutonRetour(libelle) {
+  return `<button class="retour" data-action="retour">${ICONES.gauche}<span>${esc(libelle)}</span></button>`;
+}
+function texteDate(ev) { return ev && ev.d ? `modifié le ${dateCourte(ev.d)}` : ""; }
+function historiqueHTML(ev) {
+  if (!ev || !ev.h || !ev.h.length) return "";
+  return `<p class="historique">Avant : ${ev.h.map(x => `${esc(LIBELLE_NIVEAU[x.n] || "Non évalué")}${x.d ? ` (${dateCourte(x.d)})` : ""}`).join(", ")}</p>`;
+}
+
+/* ---------- Plateforme et installation ---------- */
+/* Texte court de l'astuce, selon le téléphone et selon qu'il y a déjà des données ici */
+/* Bandeau compact (une ligne + « Comment ? »), jamais plus haut qu'environ 60 px */
+
+/* =====================================================================
+   Vues
+   ===================================================================== */
+function vueAccueil() {
+  return `<section class="accueil">
+    <div class="page-cahier seyes marge">
+      <p class="cursive-grande" aria-hidden="true">${esc(state.classe.nom || "Grande section")}</p>
+      <h1>Suis les progrès de chaque élève, compétence par compétence.</h1>
+      <p>Ajoute tes élèves, choisis les compétences du mois dans le programme, puis note le niveau de chacun d'un geste.</p>
+    </div>
+    <div class="echelle" aria-label="Les niveaux">${NIVEAUX.slice(1).map(n => `<span class="compteur n-${n.id}" title="${esc(titreNiveau(n))}">${esc(n.libelle)}</span>`).join("")}</div>
+    ${NIVEAUX.filter(n => n.aide).map(n => `<p class="aide-niveau"><strong>${esc(n.libelle)}</strong> : ${esc(n.aide)}.</p>`).join("")}
+    <div class="actions-accueil">
+      <button class="bouton large" data-action="ajouter-eleves">${ICONES.plus}Ajouter mes élèves</button>
+    </div>
+  </section>`;
+}
+
+function vueEleves() {
+  const astuce = "";
+  if (estVide()) return `<div class="vue">${astuce}${vueAccueil()}</div>`;
+  const n = state.eleves.length;
+  const comps = compsFiltre("jusque");
+  const m = infoMois(ui.mois);
+  const sous = comps.length
+    ? `Progrès sur les ${pluriel(comps.length, "compétence programmée", "compétences programmées")} jusqu'en ${m.long}.`
+    : `Aucune compétence programmée jusqu'en ${m.long}.`;
+  const aProgrammer = n && !comps.length
+    ? `<div class="pile" style="margin-top:4px"><button class="bouton large" data-action="aller-mois-choisir">Choisir les compétences du mois</button></div>` : "";
+  let corps;
+  if (!n) {
+    corps = `<div class="vide liste-blanche"><p>Aucun élève pour l'instant.</p><button class="bouton" data-action="ajouter-eleves">${ICONES.plus}Ajouter des élèves</button></div>`;
+  } else {
+    corps = `<ul class="liste-eleves">${state.eleves.map(e => {
+      const r = repartition(comps.map(c => niveauDe(e.id, c.id)));
+      return `<li class="eleve">
+        <button class="eleve-ouvrir" data-action="ouvrir-eleve" data-id="${esc(e.id)}">
+          <span class="eleve-nom">${esc(e.prenom)}${attente.has(e.id) ? `<small class="attente"> — en attente d'envoi</small>` : ""}</span>
+          <span class="eleve-compte">${comps.length ? `<b>${nbAcquis(r)}</b>/${comps.length}` : ""}</span>
+          ${comps.length ? barreHTML(r, `${e.prenom} : ${nbAcquis(r)} acquises sur ${comps.length}`) : ""}
+        </button>
+        <button class="icone-bouton" data-action="menu-eleve" data-id="${esc(e.id)}" aria-label="Renommer ou supprimer ${esc(e.prenom)}">${ICONES.points}</button>
+      </li>`;
+    }).join("")}</ul>
+    `;
+  }
+  return `<div class="vue">${astuce}
+    <div class="tete-vue">
+      <div class="tete-ligne">
+        <div><h1>Élèves</h1><p class="sous-tete">${n ? pluriel(n, "élève", "élèves") + ". " : ""}${sous}</p></div>
+        ${n ? `<button class="bouton secondaire" data-action="ajouter-eleves">${ICONES.plus}Ajouter des élèves</button>` : ""}
+      </div>
+      ${noteMoisChoisi()}
+      ${aProgrammer}
+      ${n && comps.length ? `<div class="legende-vue">${legendeHTML()}</div>` : ""}
+    </div>
+    ${corps}
+  </div>`;
+}
+
+/* « Ce mois-ci » = le mois réel. Si un autre mois est choisi dans l'onglet Mois, on le dit. */
+const moisChoisiAutre = () => ui.mois !== moisParDefaut();
+function noteMoisChoisi() {
+  if (!moisChoisiAutre()) return "";
+  return `<p class="note-mois">Mois choisi : ${infoMois(ui.mois).long}.
+    <button class="bouton-texte" data-action="mois-reel">Revenir à ${infoMois(moisParDefaut()).long}</button></p>`;
+}
+function resumeFiche(eid) {
+  const comps = compsFiltre("jusque");
+  const m = infoMois(ui.mois).long;
+  if (!comps.length) return `<p>Aucune compétence programmée jusqu'en ${m}.</p>`;
+  const r = repartition(comps.map(c => niveauDe(eid, c.id)));
+  const a = nbAcquis(r);
+  return `<p><strong>${a}</strong> ${a > 1 ? "acquises" : "acquise"} sur <strong>${comps.length}</strong> ${comps.length > 1 ? "compétences programmées" : "compétence programmée"} jusqu'en ${m}.</p>${barreHTML(r)}${compteursHTML(r)}`;
+}
+function compteDomaineFiche(eid, dom, compsFiltrees) {
+  const liste = compsFiltrees.filter(c => c.domaine === dom);
+  const a = liste.filter(c => niveauDe(eid, c.id) === "acquis").length;
+  const nonEv = liste.filter(c => !niveauDe(eid, c.id)).length;
+  return `${a}/${liste.length} ${a > 1 ? "acquises" : "acquise"}${nonEv ? `, ${nonEv} non ${nonEv > 1 ? "évaluées" : "évaluée"}` : ""}`;
+}
+function vueFiche(s) {
+  const idx = state.eleves.findIndex(e => e.id === s.eleveId);
+  const el = state.eleves[idx];
+  const compsFiltrees = compsFiltre(ui.filtreFiche);
+  const comps = ui.ficheNonEvaluees ? compsFiltrees.filter(c => !niveauDe(el.id, c.id)) : compsFiltrees;
+  const m = infoMois(ui.mois);
+  const nav = `<div class="nav-pas">
+      <button class="icone-bouton" data-action="eleve-prec" aria-label="Élève précédent"${idx <= 0 ? " disabled" : ""}>${ICONES.gauche}</button>
+      <span class="pas-compte">${idx + 1}/${state.eleves.length}</span>
+      <button class="icone-bouton" data-action="eleve-suiv" aria-label="Élève suivant"${idx >= state.eleves.length - 1 ? " disabled" : ""}>${ICONES.droite}</button>
+    </div>`;
+  const filtres = [["mois", moisChoisiAutre() ? `Mois choisi : ${m.long}` : `Ce mois-ci (${majuscule(m.long)})`],
+    ["jusque", moisChoisiAutre() ? `Jusqu'en ${m.long}` : "Programmées jusqu'ici"], ["tout", "Tout le programme"]];
+  let liste = "";
+  if (!comps.length && compsFiltrees.length) {
+    liste = `<div class="vide liste-blanche"><p>Tout est évalué ici pour ${esc(el.prenom)}.</p>
+      <button class="bouton secondaire" data-action="fiche-tout-voir">Voir aussi les compétences évaluées</button></div>`;
+  } else if (!comps.length) {
+    const msg = ui.filtreFiche === "mois" ? `Rien n'est programmé en ${m.long}.` : ui.filtreFiche === "jusque" ? `Rien n'est programmé jusqu'en ${m.long}.` : (PROG.erreur || "Le programme est vide.");
+    liste = `<div class="vide liste-blanche"><p>${esc(msg)}</p>
+      ${ui.filtreFiche !== "tout" ? `<button class="bouton secondaire" data-action="filtre-fiche" data-f="tout">Voir tout le programme</button>` : ""}
+      <button class="bouton" data-action="aller-mois-choisir">Choisir les compétences du mois</button></div>`;
+  } else {
+    const visibles = new Set(comps.map(c => c.id));
+    for (const d of CAT.domaines) {
+      if (!d.sous.some(sd => sd.comps.some(c => visibles.has(c.id)))) continue;
+      const replie = ficheDomaineReplie(d.id);
+      // Un domaine replié n'est pas dessiné : ses lignes le seront à l'ouverture.
+      liste += `<section class="domaine dc${d.couleur}">
+        <h2><button class="domaine-tete" data-action="replier" data-zone="fiche" data-id="${esc(d.id)}" aria-expanded="${!replie}" aria-controls="fiche-${idSur(d.id)}">
+          <span class="domaine-textes"><span class="domaine-nom">${esc(d.court)}</span><span class="domaine-info" data-compte-domaine="${esc(d.id)}">${compteDomaineFiche(el.id, d, compsFiltrees)}</span></span>${ICONES.bas}
+        </button></h2>
+        <div class="domaine-corps" id="fiche-${idSur(d.id)}"${replie ? ` hidden data-a-dessiner="1"` : ""}>${replie ? "" : corpsDomaineFiche(el, d, visibles)}</div>
+      </section>`;
+    }
+  }
+  return `${barreOutils(boutonRetour("Élèves"), nav)}
+  <div class="vue sous-outils">
+    <header class="fiche-nom seyes marge">
+      <h1 id="fiche-titre" tabindex="-1">${esc(el.prenom)}</h1>
+      <span class="fiche-actions"><button class="bouton-texte" data-action="apercu-profil" data-id="${esc(el.id)}">Imprimer</button><button class="bouton-texte" data-action="menu-eleve" data-id="${esc(el.id)}">Modifier</button></span>
+    </header>
+    ${noteMoisChoisi()}
+    <div class="resume" id="fiche-resume">${resumeFiche(el.id)}</div>
+    <div class="segments" role="group" aria-label="Compétences affichées">
+      ${filtres.map(([f, l]) => `<button data-action="filtre-fiche" data-f="${f}" aria-pressed="${ui.filtreFiche === f}">${esc(l)}</button>`).join("")}
+    </div>
+    <label class="interrupteur" for="fiche-non-evaluees"><input type="checkbox" id="fiche-non-evaluees"${ui.ficheNonEvaluees ? " checked" : ""}>Non évaluées seulement</label>
+    ${liste}
+  </div>`;
+}
+function ficheDomaineReplie(id) {
+  return ui.filtreFiche === "tout" ? !ui.ficheOuvertsTout.has(id) : ui.ficheReplies.has(id);
+}
+function corpsDomaineFiche(el, d, visibles) {
+  return d.sous.map(sd => ({ sd, cs: sd.comps.filter(c => visibles.has(c.id)) })).filter(x => x.cs.length)
+    .map(({ sd, cs }) => `${sd.nom ? `<h3 class="sous-titre">${esc(sd.nom)}</h3>` : ""}<ul>${cs.map(c => ligneFiche(el, c)).join("")}</ul>`).join("");
+}
+function ligneFiche(el, c) {
+  const ev = evalDe(el.id, c.id);
+  const n = ev ? ev.n : "";
+  const sid = `niv-${idSur(el.id)}-${idSur(c.id)}`;
+  const ouvert = ui.textesOuverts.has(c.id);
+  return `<li class="comp">
+    <button class="comp-libelle" id="lib-${sid}" data-action="texte-complet" data-comp="${esc(c.id)}" aria-expanded="${ouvert}" aria-controls="txt-${sid}">
+      <span>${esc(c.court)}${c.perso ? ` <span class="tag-perso">Perso</span>` : ""}</span>${ICONES.bas}
+    </button>
+    <div class="comp-texte" id="txt-${sid}"${ouvert ? "" : " hidden"}><p>${esc(c.libelle)}</p>${historiqueHTML(ev)}</div>
+    <div class="comp-pied">
+      ${selectNiveau(sid, n, el.id, c.id, `Niveau de ${el.prenom} : ${c.court}`)}
+      <span class="comp-date" id="date-${sid}">${texteDate(ev)}</span>
+    </div>
+  </li>`;
+}
+
+function resumeEval(cid) {
+  const r = repartition(state.eleves.map(e => niveauDe(e.id, cid)));
+  const evalues = state.eleves.length - r[""];
+  return `<div class="eval-barre">${barreHTML(r)}<span class="eval-compte" aria-label="${evalues} élèves évalués sur ${state.eleves.length}">${evalues}/${state.eleves.length}</span></div>`;
+}
+function boutonsNiveau(eid, cid, n, prenom) {
+  return `<div class="choix-niveau" role="group" aria-label="Niveau de ${esc(prenom)}">${NIVEAUX.slice(1).map(o =>
+    `<button type="button" class="nb n-${o.id}" data-action="noter" data-eleve="${esc(eid)}" data-comp="${esc(cid)}" data-n="${o.id}" aria-pressed="${o.id === n}" aria-label="${esc(titreNiveau(o))}" title="${esc(titreNiveau(o))}">${esc(o.court)}</button>`).join("")}</div>`;
+}
+function legendeInitiales(r) {
+  return `<div class="legende-init">${NIVEAUX.slice(1).map(o => `<span class="n-${o.id}" title="${esc(titreNiveau(o))}"><b aria-hidden="true">${esc(o.court)}</b>${esc(o.libelle)}${r ? ` <strong>${r[o.id]}</strong>` : ""}</span>`).join("")}</div>`;
+}
+function ligneEval(e, cid) {
+  const ev = evalDe(e.id, cid);
+  const n = ev ? ev.n : "";
+  return `<li class="eval-ligne${n ? " note" : ""}" id="ligne-${idSur(e.id)}">
+    <div class="eval-nom"><span>${esc(e.prenom)}</span><small class="eval-date">${ev && ev.d && n ? dateCourte(ev.d) : ""}</small></div>
+    ${boutonsNiveau(e.id, cid, n, e.prenom)}
+  </li>`;
+}
+function majLigneEval(eid, cid) {
+  const li = document.getElementById("ligne-" + idSur(eid));
+  if (!li) return;
+  const ev = evalDe(eid, cid);
+  const n = ev ? ev.n : "";
+  li.classList.toggle("note", !!n);
+  li.querySelectorAll(".nb").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.n === n)));
+  const d = li.querySelector(".eval-date");
+  if (d) d.textContent = ev && ev.d && n ? dateCourte(ev.d) : "";
+}
+function majResumeEval(cid) {
+  const r = $("#eval-resume");
+  if (r) { r.innerHTML = resumeEval(cid); appliquerBarres(r); }
+  const l = $("#eval-legende");
+  if (l) l.innerHTML = legendeInitiales(repartition(state.eleves.map(e => niveauDe(e.id, cid))));
+}
+function vueEvaluer(s) {
+  const c = CAT.comps.get(s.compId);
+  const liste = s.liste && s.liste.length > 1 ? s.liste : null;
+  const i = liste ? liste.indexOf(c.id) : -1;
+  const m = infoMois(ui.mois);
+  const retour = ui.onglet === "mois" ? majuscule(m.long) : ui.onglet === "eleves" ? "Élèves" : "Programme";
+  const nav = liste && i >= 0 ? `<div class="nav-pas">
+      <button class="icone-bouton" data-action="comp-prec" aria-label="Compétence précédente"${i <= 0 ? " disabled" : ""}>${ICONES.gauche}</button>
+      <span class="pas-compte">${i + 1}/${liste.length}</span>
+      <button class="icone-bouton" data-action="comp-suiv" aria-label="Compétence suivante"${i >= liste.length - 1 ? " disabled" : ""}>${ICONES.droite}</button>
+    </div>` : "";
+  const texteDiff = c.libelle && c.libelle !== c.court;
+  const suivante = liste && i >= 0 && i < liste.length - 1 ? CAT.comps.get(liste[i + 1]) : null;
+  let suite = "";
+  if (suivante) {
+    suite = `<div class="suite"><button class="bouton large" data-action="comp-suiv">Compétence suivante${ICONES.droite}</button><p class="aide">${esc(suivante.court)}</p></div>`;
+  } else if (liste) {
+    suite = `<div class="suite"><p class="aide">C'était la dernière compétence de ${esc(m.long)}.</p><button class="bouton secondaire large" data-action="retour">Revenir à ${esc(m.long)}</button></div>`;
+  }
+  return `${barreOutils(boutonRetour(retour), nav)}
+  <div class="vue sous-outils">
+    <section class="eval-tete dc${c.domaine.couleur}">
+      <p class="eval-domaine">${esc(c.domaine.court)}${c.perso ? ` <span class="tag-perso">Perso</span>` : ""}</p>
+      <h1 class="eval-titre" id="eval-titre" tabindex="-1">${esc(c.court)}</h1>
+      ${state.eleves.length ? `<div class="eval-outils">
+        <div id="eval-resume">${resumeEval(c.id)}</div>
+        <button class="bouton secondaire" data-action="tous-a-ouvrir" data-comp="${esc(c.id)}">Tous à…</button>
+      </div>
+      <div id="eval-legende"${ui.legendeOuverte ? "" : " hidden"}>${legendeInitiales(repartition(state.eleves.map(e => niveauDe(e.id, c.id))))}</div>` : ""}
+      <div class="eval-replis">
+        ${state.eleves.length ? `<button class="bouton-texte replis" data-action="eval-legende" aria-expanded="${!!ui.legendeOuverte}" aria-controls="eval-legende">Légende${ICONES.bas}</button>` : ""}
+        ${texteDiff ? `<button class="bouton-texte replis" data-action="texte-eval" aria-expanded="false" aria-controls="eval-texte">${c.perso ? "Voir le texte complet" : "Texte officiel"}${ICONES.bas}</button>` : ""}
+        ${c.exemple ? `<button class="bouton-texte replis" data-action="deplier" aria-expanded="false" aria-controls="eval-exemple">Exemple d'activité${ICONES.bas}</button>` : ""}
+      </div>
+      ${texteDiff ? `<p id="eval-texte" class="texte-officiel" hidden>${esc(c.libelle)}</p>` : ""}
+      ${c.exemple ? `<p id="eval-exemple" class="texte-officiel exemple" hidden>${esc(c.exemple)}</p>` : ""}
+    </section>
+    ${state.eleves.length ? `<ul class="eval-liste">${state.eleves.map(e => ligneEval(e, c.id)).join("")}</ul>${suite}` : `<div class="vide liste-blanche"><p>Ajoute d'abord tes élèves pour les évaluer.</p><button class="bouton" data-action="ajouter-eleves">${ICONES.plus}Ajouter des élèves</button></div>`}
+  </div>`;
+}
+function ouvrirTousA(cid) {
+  const c = CAT.comps.get(cid);
+  if (!c) return;
+  const total = state.eleves.length;
+  const nonEv = state.eleves.filter(e => !niveauDe(e.id, cid)).length;
+  const mixte = nonEv > 0 && nonEv < total;
+  ouvrirFeuille(`${teteFeuille("Mettre tous les élèves à…", `<p class="feuille-sur">${esc(c.court)}</p>`)}
+    ${mixte ? `<label class="case" for="tous-seulement"><input type="checkbox" id="tous-seulement" checked>Seulement les ${nonEv} élèves pas encore évalués</label>` : ""}
+    <div class="pile">${NIVEAUX.slice(1).map(o => `<button class="bouton-niveau n-${o.id}" data-action="tous-a" data-comp="${esc(cid)}" data-n="${o.id}" title="${esc(titreNiveau(o))}"><b>${esc(o.court)}</b>${esc(o.libelle)}</button>`).join("")}</div>
+    <p class="aide" style="margin-top:12px">Tu corriges ensuite les exceptions une par une. Un bouton « Annuler » reste affiché quelques secondes.</p>`);
+}
+function appliquerTousA(cid, n) {
+  const seulement = !!($("#tous-seulement") && $("#tous-seulement").checked);
+  const cibles = state.eleves.filter(e => !seulement || !niveauDe(e.id, cid));
+  const avant = cibles.map(e => [e.id, evalDe(e.id, cid) ? copie(evalDe(e.id, cid)) : null]);
+  let nb = 0;
+  cibles.forEach(e => { if (definirNiveau(e.id, cid, n)) nb++; });
+  fermerFeuille();
+  cibles.forEach(e => majLigneEval(e.id, cid));
+  majResumeEval(cid);
+  if (!nb) { toast("Rien à changer."); return; }
+  const cleEcran = cleVue();
+  toast(`${pluriel(nb, "élève mis", "élèves mis")} à « ${LIBELLE_NIVEAU[n]} ».`, {
+    action: "Annuler",
+    surAction: () => {
+      // L'annulation ne vaut que pour cette compétence, et seulement sur l'écran où « Tous à… » a été fait.
+      if (cleVue() !== cleEcran) return;
+      avant.forEach(([eid, prec]) => {
+        const ev = state.evals[eid] || (state.evals[eid] = {});
+        if (prec) ev[cid] = prec; else delete ev[cid];
+        enregistrer();
+      });
+      const s = ui.sous[ui.onglet];
+      if (s && s.type === "evaluer" && s.compId === cid) { state.eleves.forEach(e => majLigneEval(e.id, cid)); majResumeEval(cid); }
+      toast("Annulé.");
+    },
+  });
+}
+
+function correspond(c, q) {
+  return sansAccents(c.court).includes(q) || sansAccents(c.libelle).includes(q) || sansAccents(c.domaine.nom).includes(q) || sansAccents(c.domaine.court).includes(q) || sansAccents(c.sous.nom).includes(q);
+}
+function listeProgrammeHTML() {
+  if (!CAT.liste.length) return `<div class="vide liste-blanche"><p>${esc(PROG.erreur || "Aucune compétence pour ce niveau.")}</p></div>`;
+  const q = sansAccents(ui.recherche.trim());
+  let html = "";
+  for (const d of CAT.domaines) {
+    const sous = d.sous.map(sd => ({ sd, cs: q ? sd.comps.filter(c => correspond(c, q)) : sd.comps })).filter(x => x.cs.length);
+    if (!sous.length) continue;
+    const tout = d.sous.flatMap(sd => sd.comps);
+    const nbProg = tout.filter(c => moisDe(c.id).length).length;
+    const ouvert = !!q || ui.progOuverts.has(d.id);
+    const nbVus = sous.reduce((s, x) => s + x.cs.length, 0);
+    html += `<section class="domaine dc${d.couleur}">
+      <h2><button class="domaine-tete" data-action="replier" data-zone="prog" data-id="${esc(d.id)}" aria-expanded="${ouvert}" aria-controls="prog-${idSur(d.id)}">
+        <span class="domaine-textes"><span class="domaine-nom">${esc(d.nom)}</span>
+        <span class="domaine-info">${q ? pluriel(nbVus, "résultat", "résultats") : `${pluriel(tout.length, "compétence", "compétences")}, ${nbProg} ${nbProg > 1 ? "programmées" : "programmée"}`}</span></span>${ICONES.bas}
+      </button></h2>
+      <div class="domaine-corps" id="prog-${idSur(d.id)}"${ouvert ? "" : " hidden"}>
+        ${sous.map(({ sd, cs }) => `${sd.nom ? `<h3 class="sous-titre">${esc(sd.nom)}</h3>` : ""}
+          <ul class="liste-comps">${cs.map(c => `<li><button class="comp-prog" data-action="ouvrir-comp" data-id="${esc(c.id)}">
+            <span class="cp-libelle">${esc(c.court)}</span><span class="cp-meta">${c.perso ? `<span class="tag-perso">Perso</span>` : ""}${c.modifiee ? `<span class="tag-perso">Modifiée</span>` : ""}${badgesMois(c.id) || (toutelAnnee(c) ? `<span class="badge-mois">Toute l'année</span>` : "")}</span>
+          </button></li>`).join("")}</ul>`).join("")}
+      </div>
+    </section>`;
+  }
+  return html || `<div class="vide liste-blanche"><p>Aucune compétence ne correspond à « ${esc(ui.recherche.trim())} ».</p></div>`;
+}
+function vueProgramme() {
+  const total = CAT.liste.length;
+  const prog = CAT.liste.filter(c => moisDe(c.id).length).length;
+  const niv = NIVEAUX_CLASSE.find(n => n.id === state.classe.niveau) || NIVEAUX_CLASSE[2];
+  return `<div class="vue">
+    <div class="tete-vue">
+      <div><h1>Programme</h1><p class="sous-tete">${esc(niv.libelle)} : ${pluriel(total, "compétence", "compétences")}, dont ${prog} ${prog > 1 ? "programmées" : "programmée"}. Touche une compétence pour choisir ses mois, ou coches-en beaucoup d'un coup :</p>
+        <button class="bouton-texte" data-action="aller-mois-choisir">Mois › Choisir les compétences du mois</button></div>
+      <div class="recherche">${ICONES.loupe}<label class="vh" for="recherche-programme">Chercher une compétence</label>
+        <input id="recherche-programme" type="search" placeholder="Chercher une compétence" value="${esc(ui.recherche)}" autocomplete="off" enterkeyhint="search"></div>
+      <button class="bouton secondaire large" data-action="nouvelle-perso">${ICONES.plus}Compétence personnalisée</button>
+    </div>
+    <div id="programme-liste">${listeProgrammeHTML()}</div>
+    ${CAT.masquees.length ? `<section class="bloc" style="margin-top:16px">
+      <h2><button class="bouton-texte replis" data-action="deplier" aria-expanded="false" aria-controls="liste-masquees">${pluriel(CAT.masquees.length, "compétence masquée", "compétences masquées")}${ICONES.bas}</button></h2>
+      <ul id="liste-masquees" class="liste-comps" hidden>${CAT.masquees.map(c => `<li class="eval-ligne"><span class="eval-nom"><span>${esc(c.court)}</span><small>${esc(c.domaine.court)}</small></span>
+        <button class="bouton secondaire" data-action="reafficher-comp" data-id="${esc(c.id)}">Réafficher</button></li>`).join("")}</ul>
+    </section>` : ""}
+  </div>`;
+}
+
+const deMois = n => { const l = infoMois(n).long; return /^[aeiouyéè]/i.test(l) ? `d'${l}` : `de ${l}`; };
+const moisPrecedent = n => { const i = MOIS.findIndex(x => x.n === n); return i > 0 ? MOIS[i - 1] : null; };
+const nbProgrammeesEn = n => CAT.liste.filter(c => programmeeEn(c.id, n)).length;
+function boutonReprendre(classe = "secondaire") {
+  const prec = moisPrecedent(ui.mois);
+  if (!prec) return "";
+  const nb = CAT.liste.filter(c => programmeeEn(c.id, prec.n) && !programmeeEn(c.id, ui.mois)).length;
+  if (!nb) return "";
+  return `<button class="bouton ${classe} large" data-action="reprendre-mois" data-de="${prec.n}">Reprendre la sélection ${deMois(prec.n)} (${nb})</button>`;
+}
+function vueMois() {
+  const comps = CAT.liste.filter(c => programmeeEn(c.id, ui.mois));
+  const reel = new Date().getMonth() + 1;
+  const m = infoMois(ui.mois);
+  const grille = MOIS.map(x => {
+    const nb = nbProgrammeesEn(x.n);
+    return `<button class="mois-puce${x.n === reel ? " courant" : ""}" data-action="choisir-mois" data-mois="${x.n}" aria-pressed="${x.n === ui.mois}" aria-label="${majuscule(x.long)}${x.n === reel ? " (mois en cours)" : ""}, ${pluriel(nb, "compétence", "compétences")}"><span>${x.court}</span><small>${nb || ""}</small></button>`;
+  }).join("");
+  const choisir = `<button class="bouton ${comps.length ? "secondaire" : ""} large" data-action="choisir-comps">Choisir les compétences du mois</button>`;
+  const ligneComp = c => {
+    const n = state.eleves.length;
+    const r = repartition(state.eleves.map(e => niveauDe(e.id, c.id)));
+    return `<li><button class="mois-comp" data-action="evaluer-comp" data-id="${esc(c.id)}">
+      <span class="mc-corps"><span class="mc-libelle">${esc(c.court)}${c.perso ? ` <span class="tag-perso">Perso</span>` : ""}</span>
+      ${n ? `<span class="mc-ligne">${barreHTML(r, c.court)}<span class="mc-compte">${n - r[""]}/${n}</span></span>` : ""}</span>
+      ${ICONES.droite}
+    </button></li>`;
+  };
+  // Compétences « toute l'année » du programme sans mois choisis : un groupe replié, sous ceux du mois
+  const annuelles = CAT.liste.filter(c => toutelAnnee(c) && !moisDe(c.id).length);
+  const blocAnnuelles = annuelles.length ? `<section class="domaine">
+      <h2><button class="domaine-tete" data-action="deplier" aria-expanded="false" aria-controls="mois-annuelles">
+        <span class="domaine-textes"><span class="domaine-nom">Toute l'année</span><span class="domaine-info">${pluriel(annuelles.length, "compétence travaillée", "compétences travaillées")} en continu</span></span>${ICONES.bas}
+      </button></h2>
+      <ul class="domaine-corps" id="mois-annuelles" hidden>${annuelles.map(ligneComp).join("")}</ul>
+    </section>` : "";
+  let corps = "";
+  if (!comps.length) {
+    corps = `<div class="vide liste-blanche"><p>Aucune compétence programmée en ${m.long}.</p>
+      <div class="pile" style="width:100%;margin-top:0">${boutonReprendre("")}${choisir}</div></div>`;
+  } else {
+    const n = state.eleves.length;
+    for (const d of CAT.domaines) {
+      const cs = d.sous.flatMap(sd => sd.comps).filter(c => programmeeEn(c.id, ui.mois));
+      if (!cs.length) continue;
+      corps += `<section class="domaine dc${d.couleur}">
+        <h2 class="groupe-titre">${esc(d.court)} <span class="domaine-info">(${cs.length})</span></h2>
+        <ul>${cs.map(ligneComp).join("")}</ul>
+      </section>`;
+    }
+  }
+  return `<div class="vue">
+    <div class="tete-vue"><h1>Mois</h1></div>
+    <div class="mois-grille" role="group" aria-label="Choisir le mois">${grille}</div>
+    <h2 class="mois-titre">${majuscule(m.long)}</h2>
+    <p class="sous-tete">${comps.length ? `${pluriel(comps.length, "compétence programmée", "compétences programmées")}. ${state.eleves.length ? "Touche une compétence pour évaluer la classe." : "Ajoute tes élèves pour les évaluer."}` : ""}</p>
+    ${comps.length ? `<div class="pile" style="margin:0 0 16px">${choisir}${boutonReprendre()}</div>` : ""}
+    ${corps}
+    ${blocAnnuelles}
+  </div>`;
+}
+
+/* ---------- Choisir les compétences du mois (cases à cocher) ---------- */
+const texteCompteChoix = () => `${pluriel(nbProgrammeesEn(ui.mois), "compétence", "compétences")} en ${majuscule(infoMois(ui.mois).long)}`;
+function planifier(id, mois, oui) {
+  const actuel = moisDe(id);
+  if (oui === actuel.includes(mois)) return false;
+  fixerMois(id, oui ? [...actuel, mois] : actuel.filter(x => x !== mois));
+  return true;
+}
+function autresMois(id) {
+  return moisDe(id).filter(x => x !== ui.mois).map(x => `<span class="badge-mois">${infoMois(x).court}</span>`).join("");
+}
+function listeChoixHTML() {
+  if (!CAT.liste.length) return `<div class="vide liste-blanche"><p>${esc(PROG.erreur || "Aucune compétence pour ce niveau.")}</p></div>`;
+  const q = sansAccents(ui.rechercheChoix.trim());
+  let html = "";
+  for (const d of CAT.domaines) {
+    const sous = d.sous.map(sd => ({ sd, cs: q ? sd.comps.filter(c => correspond(c, q)) : sd.comps })).filter(x => x.cs.length);
+    if (!sous.length) continue;
+    const ouvert = !!q || ui.choixOuverts.has(d.id);
+    const tous = sous.flatMap(x => x.cs);
+    const nbC = tous.filter(c => programmeeEn(c.id, ui.mois)).length;
+    const did = idSur(d.id);
+    html += `<section class="domaine dc${d.couleur}" data-conteneur="d-${did}">
+      <h2><div class="choix-tete" data-ouvert="${ouvert}">
+        <label for="tout-d-${did}"><input type="checkbox" id="tout-d-${did}" data-role="choix-groupe" data-groupe="d-${did}"${nbC === tous.length ? " checked" : ""} aria-label="Tout cocher : ${esc(d.court)}"></label>
+        <button class="domaine-tete" data-action="replier" data-zone="choix" data-id="${esc(d.id)}" aria-expanded="${ouvert}" aria-controls="choix-${did}">
+          <span class="domaine-textes"><span class="domaine-nom">${esc(d.nom)}</span><span class="domaine-info" data-compte-groupe="d-${did}">${nbC}/${tous.length} ${nbC > 1 ? "cochées" : "cochée"}</span></span>${ICONES.bas}
+        </button></div></h2>
+      <div class="domaine-corps" id="choix-${did}"${ouvert ? "" : " hidden"}>
+        ${sous.map(({ sd, cs }) => {
+          const sid = `${did}--${idSur(sd.id)}`;
+          const n = cs.filter(c => programmeeEn(c.id, ui.mois)).length;
+          return `<div data-conteneur="s-${sid}">
+            <label class="sous-choix" for="tout-s-${sid}"><input type="checkbox" id="tout-s-${sid}" data-role="choix-groupe" data-groupe="s-${sid}"${n === cs.length ? " checked" : ""} aria-label="Tout cocher : ${esc(sd.nom || d.court)}">
+              <span>${esc(sd.nom || "Tout cocher")}</span><small data-compte-groupe="s-${sid}">${n}/${cs.length}</small></label>
+            ${cs.map(c => `<label class="choix-ligne" for="ch-${idSur(c.id)}"><input type="checkbox" id="ch-${idSur(c.id)}" data-role="choix-comp" data-id="${esc(c.id)}"${programmeeEn(c.id, ui.mois) ? " checked" : ""}>
+              <span class="choix-textes"><span>${esc(c.court)}${c.perso ? ` <span class="tag-perso">Perso</span>` : ""}</span><span class="cp-meta">${autresMois(c.id)}</span></span></label>`).join("")}
+          </div>`;
+        }).join("")}
+      </div>
+    </section>`;
+  }
+  return html || `<div class="vide liste-blanche"><p>Aucune compétence ne correspond à « ${esc(ui.rechercheChoix.trim())} ».</p></div>`;
+}
+function majGroupesChoix() {
+  $$('input[data-role="choix-groupe"]').forEach(g => {
+    const cont = document.querySelector(`[data-conteneur="${g.dataset.groupe}"]`);
+    if (!cont) return;
+    const cases = cont.querySelectorAll('input[data-role="choix-comp"]');
+    const n = Array.from(cases).filter(c => c.checked).length;
+    g.checked = cases.length > 0 && n === cases.length;
+    g.indeterminate = n > 0 && n < cases.length;
+    const t = document.querySelector(`[data-compte-groupe="${g.dataset.groupe}"]`);
+    if (t) t.textContent = g.dataset.groupe.startsWith("d-") ? `${n}/${cases.length} ${n > 1 ? "cochées" : "cochée"}` : `${n}/${cases.length}`;
+  });
+  const c = $("#choix-compte");
+  if (c) c.textContent = texteCompteChoix();
+}
+function vueChoisir() {
+  const m = infoMois(ui.mois);
+  return `${barreOutils(boutonRetour(majuscule(m.long)), `<span class="choix-compte" id="choix-compte" aria-live="polite">${texteCompteChoix()}</span>`)}
+  <div class="vue sous-outils">
+    <div class="tete-vue">
+      <div><h1>Compétences ${deMois(m.n)}</h1>
+      <p class="sous-tete">Coche une compétence, ou un domaine entier d'un coup avec la case de son titre. Une compétence peut revenir plusieurs mois.</p></div>
+      ${boutonReprendre()}
+      <div class="recherche">${ICONES.loupe}<label class="vh" for="recherche-choix">Chercher une compétence</label>
+        <input id="recherche-choix" type="search" placeholder="Chercher une compétence" value="${esc(ui.rechercheChoix)}" autocomplete="off" enterkeyhint="search"></div>
+    </div>
+    <div id="choix-liste">${listeChoixHTML()}</div>
+    <div class="suite"><button class="bouton large" data-action="retour">Terminé</button></div>
+  </div>`;
+}
+
+function vueReglages() {
+  const themes = [["auto", "Automatique"], ["light", "Clair"], ["dark", "Sombre"]];
+  return `<div class="vue">
+    <div class="tete-vue"><h1>Réglages</h1></div>
+    <section class="bloc">
+      <h2>Classe</h2>
+      <label class="champ-label" for="reglage-nom">Nom de la classe</label>
+      <input id="reglage-nom" class="champ" type="text" value="${esc(state.classe.nom)}" maxlength="80" autocomplete="off">
+      <label class="champ-label" for="reglage-annee">Année scolaire</label>
+      <input id="reglage-annee" class="champ" type="text" value="${esc(state.classe.annee)}" maxlength="20" autocomplete="off" placeholder="2026-2027">
+      <label class="champ-label" for="reglage-niveau">Niveau</label>
+      <select id="reglage-niveau" class="champ">${NIVEAUX_CLASSE.slice().reverse().map(n => `<option value="${n.id}"${n.id === state.classe.niveau ? " selected" : ""}${n.dispo ? "" : " disabled"}>${esc(n.libelle)}${n.dispo ? "" : " (bientôt)"}</option>`).join("")}</select>
+    </section>
+    <section class="bloc">
+      <h2>Programme</h2>
+      <p>Par défaut : les périodes du programme, chaque période de deux mois coupée en deux (une moitié des compétences le 1er mois, l'autre le 2e). Tu peux tout changer depuis l'onglet Programme : les mois, les textes, les exemples, masquer ou ajouter des compétences.</p>
+      ${(() => {
+        const nbMois = Object.keys(state.planning).filter(id => !state.persos.some(p => p.id === id)).length;
+        const nbTextes = Object.keys(state.modifs).length;
+        const nbMasq = state.masquees.length;
+        if (!nbMois && !nbTextes && !nbMasq) return `<p>Tu utilises le programme tel quel.</p>`;
+        return `<div class="pile">
+          ${nbMois ? `<button class="bouton secondaire large" data-action="retablir-mois">Remettre les mois du programme (${nbMois} changée${nbMois > 1 ? "s" : ""})</button>` : ""}
+          ${nbTextes ? `<button class="bouton secondaire large" data-action="retablir-textes">Remettre les textes du programme (${nbTextes} modifiée${nbTextes > 1 ? "s" : ""})</button>` : ""}
+          ${nbMasq ? `<button class="bouton secondaire large" data-action="retablir-masquees">${nbMasq > 1 ? `Réafficher les ${nbMasq} compétences masquées` : "Réafficher la compétence masquée"}</button>` : ""}
+        </div>`;
+      })()}
+    </section>
+    <section class="bloc">
+      <h2>Affichage</h2>
+      <div class="segments" role="group" aria-label="Thème">${themes.map(([t, l]) => `<button data-action="theme" data-theme="${t}" aria-pressed="${(prefs.theme || "auto") === t}">${l}</button>`).join("")}</div>
+    </section>
+    <section class="bloc">
+      <h2>Compte</h2>
+      <p>Connectée : ${esc(mailConnecte)}</p>
+      <div class="pile"><button class="bouton secondaire large" data-action="deconnexion">Se déconnecter</button></div>
+    </section>
+    <p class="version">Skools, version 1</p>
+  </div>`;
+}
+
+/* =====================================================================
+   Rendu
+   ===================================================================== */
+function cleVue() {
+  const s = ui.sous[ui.onglet];
+  return s ? `${ui.onglet}:${s.type}${s.apercu ? "-apercu" : ""}:${s.eleveId || s.compId || ""}` : ui.onglet;
+}
+function htmlVue() {
+  if (!ui.pret) return `<div class="vue"><p class="chargement">Chargement…</p></div>`;
+  // DC-27 : sans programme, aucun écran qui en dépend ; Réglages reste ouvert pour se déconnecter.
+  if (PROG.erreur && ui.onglet !== "reglages") {
+    return `<div class="vue"><div class="vide liste-blanche"><p>${esc(PROG.erreur)}</p>
+      <button class="bouton" data-action="recharger">Recharger</button></div></div>`;
+  }
+  const s = ui.sous[ui.onglet];
+  if (s && s.type === "fiche") { if (state.eleves.some(e => e.id === s.eleveId)) return s.apercu ? vueApercu(s) : vueFiche(s); ui.sous[ui.onglet] = null; }
+  if (s && s.type === "evaluer") { if (CAT.comps.has(s.compId)) return vueEvaluer(s); ui.sous[ui.onglet] = null; }
+  if (s && s.type === "choisir") return vueChoisir();
+  if (ui.onglet === "programme") return vueProgramme();
+  if (ui.onglet === "mois") return vueMois();
+  if (ui.onglet === "reglages") return vueReglages();
+  return vueEleves();
+}
+function rendre() {
+  construireCatalogue();
+  rendreEntete();
+  rendreBandeaux();
+  rendreOnglets();
+  const main = $("#contenu");
+  const ancienne = main.dataset.vue || "";
+  if (ancienne) ui.scroll[ancienne] = main.scrollTop;
+  const focusPerdu = !document.activeElement || document.activeElement === document.body || !main.contains(document.activeElement);
+  const html = htmlVue();
+  const cle = cleVue();
+  if (ancienne && ancienne !== cle) {
+    masquerToast();
+    gardes.vueJusqua = performance.now() + 350;   // le doigt est encore sur l'écran : ignorer un 2e toucher
+  }
+  main.innerHTML = html;
+  main.dataset.vue = cle;
+  appliquerBarres(main);
+  main.scrollTop = ui.scroll[cle] || 0;
+  if (ancienne && ancienne !== cle && !focusPerdu) {
+    const cible = $("#fiche-titre, #eval-titre", main);
+    try { (cible || main).focus({ preventScroll: true }); } catch { /* rien */ }
+  }
+  if (ui.sous[ui.onglet] && ui.sous[ui.onglet].type === "choisir") majGroupesChoix();
+}
+function rendreEntete() {
+  $("#nom-classe").textContent = state.classe.nom || "Ma classe";
+  $("#entete-annee").textContent = state.classe.annee || "";
+  majEtatSauvegarde();
+}
+function rendreOnglets() {
+  const nav = $("#onglets");
+  if (!nav.children.length) {
+    nav.innerHTML = ONGLETS.map(o => `<a href="#${o.id}" data-action="onglet" data-onglet="${o.id}">${ICONES[o.id]}<span>${o.libelle}</span></a>`).join("");
+  }
+  $$("a", nav).forEach(a => { if (a.dataset.onglet === ui.onglet) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+}
+function bandeau(classe, texte, actions = "") {
+  return `<div class="bandeau ${classe}" role="status"><p>${texte}</p>${actions ? `<div class="bandeau-actions">${actions}</div>` : ""}</div>`;
+}
+
+/* Mise à jour légère après un changement de niveau (le <select> reste en place) */
+function majApresNiveau(sel) {
+  const wrap = sel.closest(".niv");
+  if (wrap) wrap.dataset.n = sel.value;
+  const ev = evalDe(sel.dataset.eleve, sel.dataset.comp);
+  const date = document.getElementById("date-" + sel.id);
+  const s = ui.sous[ui.onglet];
+  if (date) date.textContent = s && s.type === "evaluer" ? (ev && ev.d ? dateCourte(ev.d) : "") : texteDate(ev);
+  if (s && s.type === "fiche") {
+    const r = $("#fiche-resume");
+    if (r) { r.innerHTML = resumeFiche(s.eleveId); appliquerBarres(r); }
+    const comps = compsFiltre(ui.filtreFiche);
+    $$("[data-compte-domaine]").forEach(x => {
+      const d = CAT.domaines.find(dd => dd.id === x.dataset.compteDomaine);
+      if (d) x.textContent = compteDomaineFiche(s.eleveId, d, comps);
+    });
+    const txt = document.getElementById("txt-" + sel.id);
+    if (txt) txt.innerHTML = `<p>${esc((CAT.comps.get(sel.dataset.comp) || {}).libelle || "")}</p>${historiqueHTML(ev)}`;
+  }
+  if (s && s.type === "evaluer") {
+    const r = $("#eval-resume");
+    if (r) { r.innerHTML = resumeEval(s.compId); appliquerBarres(r); }
+  }
+}
+
+/* =====================================================================
+   Feuilles, confirmations, toast
+   ===================================================================== */
+function teteFeuille(titreHTML, surHTML = "") {
+  return `<div class="feuille-tete"><div class="feuille-titres">${surHTML}<h2 id="feuille-titre" tabindex="-1" autofocus>${titreHTML}</h2></div>
+    <button class="icone-bouton" data-action="fermer-feuille" aria-label="Fermer">${ICONES.croix}</button></div>`;
+}
+function ouvrirFeuille(html, apresFermeture = null) {
+  const f = $("#feuille");
+  masquerToast();
+  f.innerHTML = `<div class="feuille-corps">${html}</div>`;
+  ui.apresFermeture = apresFermeture;
+  if (!f.open) {
+    try { f.showModal(); } catch { f.setAttribute("open", ""); }
+    historique.ecrire("pushState", "feuille");
+  }
+  f.scrollTop = 0;
+}
+function fermerFeuille() {
+  const f = $("#feuille");
+  if (f.open) { try { f.close(); } catch { f.removeAttribute("open"); } }
+}
+function confirmer({ titre, texte = "", ok = "Confirmer", danger = false }) {
+  return new Promise(resolve => {
+    const d = $("#confirmation");
+    d.innerHTML = `<div class="confirm-corps">
+      <h2 id="confirm-titre">${esc(titre)}</h2>${texte ? `<p>${esc(texte)}</p>` : ""}
+      <div class="confirm-actions">
+        <button type="button" class="bouton secondaire" data-reponse="non">Annuler</button>
+        <button type="button" class="bouton ${danger ? "danger-plein" : ""}" data-reponse="oui">${esc(ok)}</button>
+      </div></div>`;
+    let reponse = false;
+    const clic = e => {
+      const b = e.target.closest("[data-reponse]");
+      if (b) { reponse = b.dataset.reponse === "oui"; d.close(); }
+      else if (e.target === d) d.close();
+    };
+    const fin = () => { d.removeEventListener("click", clic); d.removeEventListener("close", fin); d.innerHTML = ""; resolve(reponse); };
+    d.addEventListener("click", clic);
+    d.addEventListener("close", fin);
+    try { d.showModal(); } catch { d.setAttribute("open", ""); }
+    const annuler = d.querySelector('[data-reponse="non"]');
+    if (annuler) annuler.focus();
+  });
+}
+let minuteurToast = 0;
+let jetonToast = 0;
+/* toast(message) ou toast(message, { action: "Annuler", surAction: fn }).
+   Une feuille ouverte affiche le message chez elle (sinon il serait sous le voile). */
+function toast(msg, opts = {}) {
+  const ouverte = [$("#confirmation"), $("#feuille")].find(d => d.open);
+  if (ouverte && !opts.action) {
+    let m = ouverte.querySelector(".feuille-message");
+    if (!m) { m = document.createElement("p"); m.className = "feuille-message"; m.setAttribute("role", "status"); (ouverte.querySelector(".feuille-corps, .confirm-corps") || ouverte).appendChild(m); }
+    m.textContent = msg;
+    return;
+  }
+  const t = $("#toast");
+  const jeton = ++jetonToast;
+  t.textContent = "";
+  const p = document.createElement("span");
+  p.textContent = msg;
+  t.appendChild(p);
+  if (opts.action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = opts.action;
+    b.addEventListener("click", e => {
+      e.stopPropagation();
+      if (jeton !== jetonToast) return;
+      masquerToast();
+      opts.surAction();
+    }, { once: true });
+    t.appendChild(b);
+  }
+  t.classList.add("visible");
+  clearTimeout(minuteurToast);
+  minuteurToast = setTimeout(() => { if (jeton === jetonToast) masquerToast(); }, opts.action ? 7000 : 3200);
+}
+function masquerToast() {
+  clearTimeout(minuteurToast);
+  jetonToast++;
+  const t = $("#toast");
+  if (t.classList.contains("visible")) { t.classList.remove("visible"); t.textContent = ""; }
+}
+
+/* ---------- Élèves ---------- */
+function lirePrenoms(t) {
+  let lignes = String(t || "").split(/\r?\n/);
+  if (lignes.filter(l => l.trim()).length === 1 && /[,;]/.test(t)) lignes = String(t).split(/[,;]/);
+  return lignes.map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean).map(l => l.slice(0, 60));
+}
+function ouvrirAjoutEleves() {
+  ouvrirFeuille(`${teteFeuille("Ajouter des élèves")}
+    <label class="champ-label" for="ajout-prenoms">Un prénom par ligne</label>
+    <p class="aide">Tu peux coller directement la liste de ta classe.</p>
+    <textarea id="ajout-prenoms" class="champ" rows="8" autocapitalize="words" autocomplete="off" spellcheck="false" placeholder="Léa&#10;Noah&#10;Inès"></textarea>
+    <p id="ajout-doublons" class="avertissement" role="status"></p>
+    <p id="ajout-erreur" class="avertissement" role="alert"></p>
+    <button class="bouton large" id="ajout-bouton" data-action="ajout-valider" disabled>Ajouter</button>`);
+  setTimeout(() => { const t = $("#ajout-prenoms"); if (t) t.focus(); }, 60);
+}
+function majBoutonAjout() {
+  const noms = lirePrenoms($("#ajout-prenoms").value);
+  const n = noms.length;
+  const b = $("#ajout-bouton");
+  b.disabled = !n;
+  b.textContent = n ? `Ajouter ${pluriel(n, "élève", "élèves")}` : "Ajouter";
+  // Prénoms en double (dans la liste collée ou déjà dans la classe)
+  const err = $("#ajout-erreur");
+  if (err) err.textContent = "";
+  const cle = p => sansAccents(p).replace(/\s+/g, " ");
+  const existants = new Set(state.eleves.map(e => cle(e.prenom)));
+  const vus = new Set(), doublons = [];
+  for (const p of noms) {
+    const k = cle(p);
+    if ((existants.has(k) || vus.has(k)) && !doublons.includes(p)) doublons.push(p);
+    vus.add(k);
+  }
+  const z = $("#ajout-doublons");
+  if (!doublons.length) { z.textContent = ""; return; }
+  const liste = doublons.slice(0, 4).map(p => `« ${p} »`).join(", ") + (doublons.length > 4 ? "…" : "");
+  z.textContent = `${liste} ${doublons.length > 1 ? "existent" : "existe"} déjà. Ajoute l'initiale du nom pour les distinguer (ex. « ${doublons[0]} B. »).`;
+}
+function ouvrirMenuEleve(id) {
+  const i = state.eleves.findIndex(e => e.id === id);
+  if (i < 0) return;
+  const el = state.eleves[i];
+  ouvrirFeuille(`${teteFeuille(`<span class="cursive-titre">${esc(el.prenom)}</span>`)}
+    <label class="champ-label" for="renommer-prenom">Prénom</label>
+    <div class="ligne-champ"><input id="renommer-prenom" class="champ" type="text" value="${esc(el.prenom)}" maxlength="40" autocomplete="off" autocapitalize="words" enterkeyhint="done">
+      <button class="bouton" data-action="renommer-valider" data-id="${esc(id)}">Renommer</button></div>
+    <p id="renommer-erreur" class="avertissement" role="alert"></p>
+    <hr class="filet">
+    <button class="bouton danger large" data-action="eleve-supprimer" data-id="${esc(id)}">Supprimer ${esc(el.prenom)}</button>`);
+}
+
+/* ---------- Compétences ---------- */
+function ouvrirFicheComp(id) {
+  const c = CAT.comps.get(id);
+  if (!c) return;
+  const mois = moisDe(id);
+  const exempleOuvert = !!($("#comp-exemple") && !$("#comp-exemple").hidden && $("#feuille").open);
+  let noteMois = "";
+  if (!c.perso && c.periodes && c.periodes.length) {
+    const choix = aUnChoix(id);
+    noteMois = `<p class="aide">${choix ? "Tu as changé les mois. " : ""}Dans le programme : ${esc(textePeriodes(c.periodes))}.${choix ? ` <button class="bouton-texte" data-action="mois-defaut" data-id="${esc(id)}">${toutelAnnee(c) ? "Retirer des mois" : "Remettre ses mois"}</button>` : ""}</p>`;
+  }
+  ouvrirFeuille(`${teteFeuille(esc(c.court), `<p class="feuille-sur dc${c.domaine.couleur}"><span class="pastille-domaine"></span>${esc(c.domaine.court)}${c.perso ? ` <span class="tag-perso">Perso</span>` : ""}${c.modifiee ? ` <span class="tag-perso">Modifiée</span>` : ""}</p>`)}
+    ${c.libelle !== c.court ? `<p class="texte-officiel">${esc(c.libelle)}</p>` : ""}
+    ${c.sous.nom && c.sous.id !== "__perso" ? `<p class="aide">${esc(c.sous.nom)}</p>` : ""}
+    ${c.exemple ? `<button class="bouton-texte replis" data-action="deplier" aria-expanded="${exempleOuvert}" aria-controls="comp-exemple">Exemple d'activité${ICONES.bas}</button>
+    <p id="comp-exemple" class="texte-officiel exemple"${exempleOuvert ? "" : " hidden"}>${esc(c.exemple)}</p>` : ""}
+    <p class="champ-label" id="comp-mois-titre">Mois où tu la travailles</p>
+    <div class="puces-mois" role="group" aria-labelledby="comp-mois-titre">${MOIS.map(m => `<button class="mois-puce" data-action="basculer-mois" data-id="${esc(id)}" data-mois="${m.n}" aria-pressed="${mois.includes(m.n)}" aria-label="${majuscule(m.long)}">${m.court}</button>`).join("")}</div>
+    ${noteMois}
+    ${state.eleves.length
+      ? `<button class="bouton large" data-action="evaluer-comp" data-id="${esc(id)}">Évaluer la classe sur cette compétence</button>`
+      : `<button class="bouton large" disabled>Évaluer la classe sur cette compétence</button><p class="aide">Ajoute d'abord tes élèves dans l'onglet Élèves.</p>`}
+    <div class="ligne-boutons" style="margin-top:12px">
+      ${c.perso
+        ? `<button class="bouton secondaire" data-action="modifier-perso" data-id="${esc(id)}">Modifier</button>
+      <button class="bouton danger" data-action="supprimer-perso" data-id="${esc(id)}">Supprimer</button>`
+        : `<button class="bouton secondaire" data-action="modifier-comp" data-id="${esc(id)}">Modifier le texte</button>
+      <button class="bouton secondaire" data-action="masquer-comp" data-id="${esc(id)}">Masquer</button>`}
+    </div>`);
+}
+/* Modifier le libellé ou l'exemple d'une compétence du programme par défaut */
+function ouvrirFormComp(id) {
+  const c = CAT.comps.get(id);
+  if (!c || c.perso) return;
+  ouvrirFeuille(`${teteFeuille("Modifier la compétence", `<p class="feuille-sur dc${c.domaine.couleur}"><span class="pastille-domaine"></span>${esc(c.domaine.court)}</p>`)}
+    <label class="champ-label" for="comp-libelle">Libellé</label>
+    <textarea id="comp-libelle" class="champ" rows="3" maxlength="400" data-id="${esc(id)}">${esc(c.libelle)}</textarea>
+    <label class="champ-label" for="comp-exemple-champ">Exemple d'activité <span class="facultatif">(facultatif)</span></label>
+    <textarea id="comp-exemple-champ" class="champ" rows="5" maxlength="1500">${esc(c.exemple)}</textarea>
+    <p id="comp-erreur" class="erreur" role="alert"></p>
+    <button class="bouton large" data-action="comp-enregistrer">Enregistrer</button>
+    ${c.modifiee ? `<button class="bouton secondaire large" style="margin-top:10px" data-action="comp-texte-origine" data-id="${esc(id)}">Revenir au texte du programme</button>` : ""}`);
+}
+function enregistrerComp() {
+  const champ = $("#comp-libelle");
+  const id = champ && champ.dataset.id;
+  const c = id && CAT.comps.get(id);
+  if (!c) return;
+  const libelle = champ.value.replace(/\s+/g, " ").trim();
+  const exemple = $("#comp-exemple-champ").value.replace(/[ \t]+/g, " ").trim();
+  if (!libelle) { $("#comp-erreur").textContent = "Écris le libellé de la compétence."; champ.focus(); return; }
+  const m = {};
+  if (libelle !== c.origine.libelle) m.libelle = libelle;
+  if (exemple !== c.origine.exemple) m.exemple = exemple;
+  if (Object.keys(m).length) state.modifs[id] = m; else delete state.modifs[id];
+  enregistrer();
+  fermerFeuille();
+  rendre();
+  toast("Compétence modifiée.");
+}
+function masquerComp(id) {
+  if (!CAT.comps.has(id) || state.masquees.includes(id)) return;
+  state.masquees = [...state.masquees, id];
+  for (const k of Object.keys(ui.sous)) if (ui.sous[k] && ui.sous[k].compId === id) ui.sous[k] = null;
+  enregistrer();
+  fermerFeuille();
+  rendre();
+  toast("Compétence masquée.", {
+    action: "Annuler",
+    surAction: () => { state.masquees = state.masquees.filter(x => x !== id); enregistrer(); rendre(); },
+  });
+}
+async function retablir(quoi) {
+  const textes = {
+    mois: { titre: "Remettre les mois du programme ?", texte: "Les compétences du programme reprennent les mois de leur période. Tes compétences personnalisées gardent leurs mois.", ok: "Remettre les mois" },
+    textes: { titre: "Remettre les textes du programme ?", texte: "Tes libellés et exemples modifiés seront remplacés par ceux du programme.", ok: "Remettre les textes" },
+    masquees: { titre: "Réafficher les compétences masquées ?", texte: "Toutes les compétences masquées reviennent dans le programme.", ok: "Réafficher" },
+  }[quoi];
+  if (!(await confirmer(textes))) return;
+  if (quoi === "mois") for (const id of Object.keys(state.planning)) if (!state.persos.some(p => p.id === id)) delete state.planning[id];
+  if (quoi === "textes") state.modifs = {};
+  if (quoi === "masquees") state.masquees = [];
+  enregistrer();
+  rendre();
+  toast("C'est fait.");
+}
+function optionsSousDomaines(domId, choisi) {
+  const d = CAT.tousDomaines.find(x => x.id === domId);
+  const sous = d ? d.sous.filter(s => s.id !== "__perso" && s.nom) : [];
+  return `<option value="">Aucun</option>${sous.map(s => `<option value="${esc(s.id)}"${s.id === choisi ? " selected" : ""}>${esc(s.nom)}</option>`).join("")}`;
+}
+function ouvrirFormPerso(id) {
+  const p = id ? state.persos.find(x => x.id === id) : null;
+  let domaines = CAT.tousDomaines.filter(d => d.id !== "__autres");
+  if (!domaines.length) domaines = [{ id: "__autres", nom: "Autres compétences", sous: [] }];
+  const domId = p && domaines.some(d => d.id === p.domaineId) ? p.domaineId : domaines[0].id;
+  ui.formPerso = { id: p ? p.id : null, mois: new Set(p ? moisDe(p.id) : [ui.mois]) };
+  ouvrirFeuille(`${teteFeuille(p ? "Modifier la compétence" : "Compétence personnalisée")}
+    <label class="champ-label" for="perso-domaine">Domaine</label>
+    <select id="perso-domaine" class="champ">${domaines.map(d => `<option value="${esc(d.id)}"${d.id === domId ? " selected" : ""}>${esc(d.nom)}</option>`).join("")}</select>
+    <label class="champ-label" for="perso-sous-domaine">Sous-domaine <span class="facultatif">(facultatif)</span></label>
+    <select id="perso-sous-domaine" class="champ">${optionsSousDomaines(domId, p ? p.sousDomaineId : null)}</select>
+    <label class="champ-label" for="perso-libelle">Libellé</label>
+    <textarea id="perso-libelle" class="champ" rows="3" maxlength="400" placeholder="Ex. : Ranger son matériel sans qu'on le lui rappelle">${esc(p ? p.libelle : "")}</textarea>
+    <label class="champ-label" for="perso-exemple">Exemple d'activité <span class="facultatif">(facultatif)</span></label>
+    <textarea id="perso-exemple" class="champ" rows="3" maxlength="1500">${esc(p ? p.exemple || "" : "")}</textarea>
+    <p class="champ-label" id="perso-mois-titre">Mois où tu la travailles</p>
+    <div class="puces-mois" role="group" aria-labelledby="perso-mois-titre">${MOIS.map(m => `<button class="mois-puce" data-action="perso-mois" data-mois="${m.n}" aria-pressed="${ui.formPerso.mois.has(m.n)}" aria-label="${majuscule(m.long)}">${m.court}</button>`).join("")}</div>
+    <p id="perso-erreur" class="erreur" role="alert"></p>
+    <button class="bouton large" data-action="perso-enregistrer">${p ? "Enregistrer les modifications" : "Ajouter la compétence"}</button>`);
+}
+function enregistrerPerso() {
+  const libelle = $("#perso-libelle").value.replace(/\s+/g, " ").trim();
+  if (!libelle) { $("#perso-erreur").textContent = "Écris le libellé de la compétence."; $("#perso-libelle").focus(); return; }
+  const domaineId = $("#perso-domaine").value;
+  const sousDomaineId = $("#perso-sous-domaine").value || null;
+  const f = ui.formPerso;
+  const exemple = $("#perso-exemple").value.replace(/[ \t]+/g, " ").trim();
+  let p = f.id ? state.persos.find(x => x.id === f.id) : null;
+  if (p) Object.assign(p, { domaineId, sousDomaineId, libelle, court: couper(libelle), exemple });
+  else {
+    p = { id: nouvelId("perso_"), domaineId, sousDomaineId, libelle, court: couper(libelle), exemple, niveaux: [state.classe.niveau || "GS"] };
+    state.persos.push(p);
+  }
+  fixerMois(p.id, [...f.mois]);
+  enregistrer();
+  const nouveau = !f.id;
+  ui.formPerso = null;
+  fermerFeuille();
+  if (domaineId) ui.progOuverts.add(domaineId);
+  rendre();
+  toast(nouveau ? "Compétence ajoutée." : "Compétence modifiée.");
+}
+async function supprimerPerso(id) {
+  const p = state.persos.find(x => x.id === id);
+  if (!p) return;
+  const touches = state.eleves.filter(e => state.evals[e.id] && state.evals[e.id][id]);
+  const ok = await confirmer({
+    titre: "Supprimer cette compétence ?",
+    texte: touches.length ? `Les niveaux notés pour ${pluriel(touches.length, "élève", "élèves")} seront effacés aussi.` : "Elle disparaîtra du programme et du planning.",
+    ok: "Supprimer", danger: true,
+  });
+  if (!ok) return;
+  state.persos = state.persos.filter(x => x.id !== id);
+  delete state.planning[id];
+  touches.forEach(e => { delete state.evals[e.id][id]; });
+  enregistrer();
+  for (const k of Object.keys(ui.sous)) if (ui.sous[k] && ui.sous[k].compId === id) ui.sous[k] = null;
+  fermerFeuille();
+  rendre();
+  toast("Compétence supprimée.");
+}
+
+/* ---------- Sauvegarde : export, copie, import, effacement ---------- */
+function telecharger(json, nom) {
+  try {
+    const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = nom; a.rel = "noopener"; a.hidden = true;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 5000);
+    return true;
+  } catch { return false; }
+}
+/* ---------- Fiche d'un enfant à imprimer : aperçu dans l'appli (Imprimer) ou page HTML autonome (Télécharger) ---------- */
+const COULEURS_PROFIL = {
+  "pas-acquis": ["#FCE3E4", "#9E1C28"], entrainement: ["#FDE7D2", "#8A3F06"], mieux: ["#E7DFFA", "#4A229C"],
+  "quelques-erreurs": ["#FAEFC2", "#6B4F00"], acquis: ["#DAF0E1", "#145F36"], "": ["#EEF0F4", "#4A5163"],
+};
+// Styles de la fiche, tous sous .profil : les mêmes dans l'aperçu de l'appli et dans le fichier téléchargé.
+const PROFIL_CSS = `.profil{font-family:var(--police-texte,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);color:#1d2433;background:#fff;line-height:1.4;font-size:15px}
+.profil h1{margin:0;font-size:28px;line-height:1.2}
+.profil .p-sous-titre{color:#5a6275;margin:4px 0 16px}
+.profil .p-resume{padding:12px 14px;border:1px solid #dde1ea;border-radius:12px;margin-bottom:8px}
+.profil .p-resume p{margin:0 0 8px}
+.profil .p-note{font-size:13px;color:#5a6275;margin:8px 0 0}
+.profil .p-niv{display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700;white-space:nowrap}
+.profil h2{font-size:18px;margin:26px 0 8px;break-after:avoid;page-break-after:avoid}
+.profil h2 small{font-weight:400;color:#5a6275;font-size:14px}
+.profil table{width:100%;border-collapse:collapse;font-size:14px}
+.profil th,.profil td{text-align:left;padding:7px 6px;border-bottom:1px solid #e6e9f0;vertical-align:top}
+.profil thead th{font-size:12px;color:#5a6275;font-weight:600}
+.profil tr.p-sous th{background:#f5f6fa;font-size:13px}
+.profil td.p-niveau,.profil td.p-date{white-space:nowrap;width:1%}
+.profil .p-date{color:#5a6275}
+.profil .p-avant{font-size:12px;color:#5a6275;margin-top:2px}
+.profil tr{break-inside:avoid;page-break-inside:avoid}
+.profil .p-pied{font-size:13px;color:#5a6275;margin-top:24px}
+.profil,.profil *{-webkit-print-color-adjust:exact;print-color-adjust:exact}`;
+function profilCorps(eid) {
+  const el = state.eleves.find(e => e.id === eid);
+  if (!el) return "";
+  const evals = state.evals[eid] || {};
+  const tous = [...CAT.liste, ...CAT.masquees];
+  const evaluees = tous.filter(c => evals[c.id] && evals[c.id].n);
+  const r = repartition(evaluees.map(c => evals[c.id].n));
+  const restantes = compsFiltre("jusque").filter(c => !niveauDe(eid, c.id)).length;
+  const pastille = n => { const [f, t] = COULEURS_PROFIL[n] || COULEURS_PROFIL[""]; return `<span class="p-niv" style="background:${f};color:${t}">${esc(LIBELLE_NIVEAU[n] || "Non évalué")}</span>`; };
+  let corps = "";
+  for (const d of CAT.tousDomaines) {
+    const lignes = [];
+    for (const sd of d.sous) {
+      const cs = evaluees.filter(c => c.sous === sd);
+      if (!cs.length) continue;
+      if (sd.nom) lignes.push(`<tr class="p-sous"><th colspan="3">${esc(sd.nom)}</th></tr>`);
+      for (const c of cs) {
+        const ev = evals[c.id];
+        const avant = Array.isArray(ev.h) && ev.h.length ? `<div class="p-avant">Avant : ${ev.h.map(x => `${esc(LIBELLE_NIVEAU[x.n] || "Non évalué")}${x.d ? ` (${esc(dateCourte(x.d))})` : ""}`).join(", ")}</div>` : "";
+        lignes.push(`<tr><td>${esc(c.libelle)}${avant}</td><td class="p-niveau">${pastille(ev.n)}</td><td class="p-date">${ev.d ? esc(dateCourte(ev.d)) : ""}</td></tr>`);
+      }
+    }
+    if (!lignes.length) continue;
+    const nd = evaluees.filter(c => c.domaine === d), ad = nd.filter(c => evals[c.id].n === "acquis").length;
+    corps += `<section><h2>${esc(d.nom)} <small>${ad}/${nd.length} ${ad > 1 ? "acquises" : "acquise"}</small></h2>
+<table><thead><tr><th>Compétence</th><th>Niveau</th><th>Le</th></tr></thead><tbody>${lignes.join("")}</tbody></table></section>
+`;
+  }
+  if (!corps) corps = `<p>Aucune compétence évaluée pour l'instant.</p>`;
+  const legende = NIVEAUX.slice(1).map(n => `${pastille(n.id)} ${r[n.id] || 0}`).join(" &nbsp; ");
+  const aide = NIVEAUX.filter(n => n.aide).map(n => `<p class="p-note"><strong>${esc(n.libelle)}</strong> : ${esc(n.aide)}.</p>`).join("");
+  const classe = [state.classe.nom, state.classe.annee].filter(Boolean).join(" · ");
+  const le = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  const a = r.acquis || 0;
+  return `<h1>${esc(el.prenom)}</h1>
+<p class="p-sous-titre">${esc(classe)}${classe ? " · " : ""}fiche au ${esc(le)}</p>
+<div class="p-resume"><p><strong>${a}</strong> ${a > 1 ? "acquises" : "acquise"} sur <strong>${evaluees.length}</strong> ${evaluees.length > 1 ? "compétences évaluées" : "compétence évaluée"}${restantes ? `, et ${restantes} ${restantes > 1 ? "compétences programmées" : "compétence programmée"} jusqu'en ${esc(infoMois(ui.mois).long)} pas encore ${restantes > 1 ? "évaluées" : "évaluée"}` : ""}.</p>${legende}${aide}</div>
+${corps}
+<p class="p-pied">Fiche faite avec Skools.</p>`;
+}
+// Page HTML autonome : s'ouvre dans n'importe quel navigateur, prête à imprimer.
+function profilHTML(eid) {
+  const el = state.eleves.find(e => e.id === eid);
+  if (!el) return "";
+  return `<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fiche de ${esc(el.prenom)}</title>
+<style>
+body{margin:0 auto;max-width:900px;padding:24px 16px;background:#fff}
+@page{margin:12mm}
+@media print{body{padding:0;max-width:none}}
+${PROFIL_CSS}
+</style></head><body>
+<article class="profil">
+${profilCorps(eid)}
+</article>
+</body></html>`;
+}
+function nomFichierProfil(prenom) {
+  const base = String(prenom || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "eleve";
+  return `fiche-${base}-${aujourdhui()}.html`;
+}
+// Aperçu : une sous-vue « fiche » marquée apercu, avec sa propre entrée d'historique (le bouton Retour revient à la fiche).
+function vueApercu(s) {
+  const el = state.eleves.find(e => e.id === s.eleveId);
+  return `${barreOutils(`<button class="retour" data-action="fermer-apercu">${ICONES.gauche}<span>Fiche de ${esc(el.prenom)}</span></button>`)}
+  <div class="vue sous-outils apercu">
+    <style>${PROFIL_CSS}</style>
+    <div class="apercu-actions">
+      <button class="bouton" data-action="imprimer-profil" data-id="${esc(el.id)}">Imprimer</button>
+      <button class="bouton secondaire" data-action="telecharger-profil" data-id="${esc(el.id)}">Télécharger</button>
+    </div>
+    <p class="aide apercu-aide">Voici la feuille telle qu'elle sera imprimée. Pour un PDF : Imprimer, puis « Enregistrer au format PDF ».</p>
+    <article class="profil papier" id="profil-imprimable">${profilCorps(el.id)}</article>
+  </div>`;
+}
+function ouvrirApercu(eid) {
+  if (!state.eleves.some(e => e.id === eid)) return;
+  ui.sous[ui.onglet] = { type: "fiche", eleveId: eid, apercu: true };
+  historique.ecrire("pushState", "sous");
+  rendre();
+}
+function fermerApercu() {
+  const s = historique.etat();
+  if (s && s.apercu && historique.reculer()) return;   // popstate referme l'aperçu
+  const v = ui.sous[ui.onglet];
+  if (v) ui.sous[ui.onglet] = { type: "fiche", eleveId: v.eleveId };
+  historique.ecrire("replaceState", "sous");
+  rendre();
+}
+// Ouvre la fenêtre d'impression du navigateur ; la feuille CSS « print » ne garde que la fiche.
+function imprimerProfil(eid) {
+  const el = state.eleves.find(e => e.id === eid);
+  const ancienTitre = document.title;
+  if (el) document.title = `Fiche de ${el.prenom}`;   // nom proposé pour le PDF
+  let ouverte = false;
+  const avant = () => { ouverte = true; };
+  const apres = () => { document.title = ancienTitre; };
+  window.addEventListener("beforeprint", avant, { once: true });
+  window.addEventListener("afterprint", apres, { once: true });
+  try { window.print(); } catch { /* bloquée ici */ }
+  setTimeout(() => {
+    window.removeEventListener("beforeprint", avant);
+    if (ouverte) return;
+    window.removeEventListener("afterprint", apres);
+    document.title = ancienTitre;
+    toast("L'impression ne s'est pas ouverte ? Touche « Télécharger », puis imprime le fichier.");
+  }, 2000);
+}
+// Enregistre la fiche (fichier .html) sur l'appareil, sans passer par le menu Partager.
+function telechargerProfil(eid) {
+  const el = state.eleves.find(e => e.id === eid);
+  if (!el) return;
+  const html = profilHTML(eid), nom = nomFichierProfil(el.prenom);
+  try {
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = nom; a.rel = "noopener"; a.hidden = true;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 5000);
+    toast(`Fiche téléchargée : ${nom}. Ouvre-la pour l'imprimer.`);
+    return;
+  } catch { /* plus bas */ }
+  toast("Le téléchargement n'est pas possible ici.");
+}
+
+/* =====================================================================
+   Actions (délégation d'événements)
+   ===================================================================== */
+/* Historique : routes #onglet uniquement. Ouvrir une sous-vue ou une feuille ajoute une entrée sur le même
+   hash, pour que le bouton Retour (Android) la referme au lieu de quitter l'appli. */
+const historique = {
+  etat() { try { const s = history.state; return s && s.app === "gs" ? s : null; } catch { return null; } },
+  ecrire(mode, type) {
+    const v = ui.sous[ui.onglet];
+    const etat = { app: "gs", onglet: ui.onglet, type, sous: !!v, apercu: !!(v && v.apercu) };
+    try { history[mode](etat, "", "#" + ui.onglet); return true; }
+    catch { try { if (location.hash !== "#" + ui.onglet) location.hash = ui.onglet; } catch { /* rien */ } return false; }
+  },
+  reculer() { try { history.back(); return true; } catch { return false; } },
+};
+function pousserSousVue() {
+  const s = historique.etat();
+  historique.ecrire(s && s.type === "sous" && s.onglet === ui.onglet ? "replaceState" : "pushState", "sous");
+}
+function fermerSousVue() {
+  const s = historique.etat();
+  if (s && s.type === "sous" && s.onglet === ui.onglet && historique.reculer()) return;   // popstate referme
+  ui.sous[ui.onglet] = null;
+  historique.ecrire("replaceState", "liste");
+  rendre();
+}
+function ouvrirSousVue(sous) {
+  ui.sous[ui.onglet] = sous;
+  delete ui.scroll[cleVue()];
+  const f = $("#feuille");
+  if (f.open) {
+    // L'entrée de la feuille devient celle de la sous-vue (pas de retour arrière qui la refermerait).
+    f.dataset.silencieux = "1";
+    fermerFeuille();
+    const s = historique.etat();
+    historique.ecrire(s && s.type === "feuille" ? "replaceState" : "pushState", "sous");
+  } else pousserSousVue();
+  rendre();
+}
+function surPopstate(e) {
+  const s = e && e.state && e.state.app === "gs" ? e.state : null;
+  const h = (location.hash || "").replace(/^#/, "");
+  const valide = ONGLETS.some(o => o.id === h);
+  const tab = valide ? h : ui.onglet;
+  if (!valide) { historique.ecrire("replaceState", "liste"); return; }   // #/x, #a=b… : on garde l'écran, on corrige l'adresse
+  for (const d of [$("#confirmation"), $("#feuille")]) {
+    if (d.open) { d.dataset.silencieux = "1"; try { d.close(); } catch { d.removeAttribute("open"); } }
+  }
+  let change = false;
+  if (tab !== ui.onglet) { ui.onglet = tab; change = true; }
+  const veutSous = !!(s && s.sous);
+  if (!veutSous && ui.sous[tab]) { ui.sous[tab] = null; change = true; }
+  else if (veutSous && !ui.sous[tab] && s.type === "sous") { if (historique.reculer()) return; }   // entrée périmée : on la saute
+  else if (veutSous && ui.sous[tab] && ui.sous[tab].apercu && !s.apercu) { ui.sous[tab] = { type: "fiche", eleveId: ui.sous[tab].eleveId }; change = true; }   // retour de l'aperçu à la fiche
+  if (change) rendre();
+}
+function allerOnglet(id) {
+  if (!ONGLETS.some(o => o.id === id)) id = "eleves";
+  if (id === ui.onglet) {
+    if (ui.sous[id]) { fermerSousVue(); return; }
+    $("#contenu").scrollTop = 0; ui.scroll[id] = 0;
+    rendre();
+    return;
+  }
+  ui.onglet = id;
+  historique.ecrire("pushState", "liste");
+  rendre();
+}
+function ouvrirEvaluation(compId) {
+  const liste = ui.onglet === "mois" ? CAT.liste.filter(c => programmeeEn(c.id, ui.mois)).map(c => c.id) : null;
+  ouvrirSousVue({ type: "evaluer", compId, liste });
+}
+function deplacerSous(pas, champ) {
+  const s = ui.sous[ui.onglet];
+  if (!s) return;
+  if (champ === "eleve") {
+    const i = state.eleves.findIndex(e => e.id === s.eleveId) + pas;
+    if (i < 0 || i >= state.eleves.length) return;
+    ui.sous[ui.onglet] = { type: "fiche", eleveId: state.eleves[i].id };
+  } else {
+    const i = (s.liste || []).indexOf(s.compId) + pas;
+    if (i < 0 || i >= s.liste.length) return;
+    ui.sous[ui.onglet] = { ...s, compId: s.liste[i] };
+  }
+  delete ui.scroll[cleVue()];
+  rendre();
+}
+
+const ACTIONS = {
+  "onglet": el => allerOnglet(el.dataset.onglet),
+  "aller-mois": () => allerOnglet("mois"),
+  "aller-programme": () => { fermerFeuille(); ui.sous.programme = null; allerOnglet("programme"); },
+  "aller-mois-choisir": () => {
+    fermerFeuille();
+    if (ui.onglet !== "mois") { ui.sous.mois = null; allerOnglet("mois"); }
+    ouvrirSousVue({ type: "choisir" });
+  },
+  "choisir-comps": () => ouvrirSousVue({ type: "choisir" }),
+  "reprendre-mois": el => {
+    const de = Number(el.dataset.de), vers = ui.mois;
+    const ajoutees = CAT.liste.filter(c => programmeeEn(c.id, de) && !programmeeEn(c.id, vers)).map(c => c.id);
+    if (!ajoutees.length) { toast(`Toutes les compétences ${deMois(de)} sont déjà cochées.`); return; }
+    ajoutees.forEach(id => planifier(id, vers, true));
+    enregistrer();
+    rendre();
+    const cleEcran = cleVue();
+    toast(`${pluriel(ajoutees.length, "compétence reprise", "compétences reprises")} ${deMois(de)}.`, {
+      action: "Annuler",
+      surAction: () => {
+        if (cleVue() !== cleEcran || ui.mois !== vers) return;
+        ajoutees.forEach(id => planifier(id, vers, false)); enregistrer(); rendre(); toast("Annulé.");
+      },
+    });
+  },
+  "noter": el => {
+    const eid = el.dataset.eleve, cid = el.dataset.comp;
+    const n = niveauDe(eid, cid) === el.dataset.n ? "" : el.dataset.n;
+    if (definirNiveau(eid, cid, n)) { majLigneEval(eid, cid); majResumeEval(cid); }
+  },
+  "tous-a-ouvrir": el => ouvrirTousA(el.dataset.comp),
+  "tous-a": el => appliquerTousA(el.dataset.comp, el.dataset.n),
+  "fiche-tout-voir": () => { ui.ficheNonEvaluees = false; rendre(); },
+  "ajouter-eleves": () => ouvrirAjoutEleves(),
+  "ajout-valider": () => {
+    const { prenoms, erreur } = verifierPrenoms($("#ajout-prenoms").value);
+    if (erreur) { $("#ajout-erreur").textContent = erreur; return; }
+    if (!prenoms.length) return;
+    const nouveaux = prenoms.map(p => ({ id: nouvelId("e_"), prenom: p }));
+    state.eleves.push(...nouveaux);
+    enregistrer();
+    fermerFeuille();
+    rendre();
+    toast(`${pluriel(nouveaux.length, "élève ajouté", "élèves ajoutés")}.`);
+  },
+  "ouvrir-eleve": el => ouvrirSousVue({ type: "fiche", eleveId: el.dataset.id }),
+  "retour": () => fermerSousVue(),
+  "eleve-prec": () => deplacerSous(-1, "eleve"),
+  "eleve-suiv": () => deplacerSous(1, "eleve"),
+  "comp-prec": () => deplacerSous(-1, "comp"),
+  "comp-suiv": () => deplacerSous(1, "comp"),
+  "menu-eleve": el => ouvrirMenuEleve(el.dataset.id),
+  "renommer-valider": el => {
+    const e = state.eleves.find(x => x.id === el.dataset.id);
+    const { prenom: v, erreur } = verifierPrenom($("#renommer-prenom").value.replace(/\s+/g, " "));
+    if (!e || erreur) { $("#renommer-erreur").textContent = erreur || ""; $("#renommer-prenom").focus(); return; }
+    if (v !== e.prenom) { e.prenom = v; enregistrer(); toast("Prénom modifié."); }
+    fermerFeuille();
+    rendre();
+  },
+  "eleve-supprimer": async el => {
+    const e = state.eleves.find(x => x.id === el.dataset.id);
+    if (!e) return;
+    const nb = Object.keys(state.evals[e.id] || {}).length;
+    const ok = await confirmer({ titre: `Supprimer ${e.prenom} ?`, texte: nb ? `Ses ${pluriel(nb, "évaluation", "évaluations")} seront effacées aussi.` : "", ok: "Supprimer", danger: true });
+    if (!ok) return;
+    state.eleves = state.eleves.filter(x => x.id !== e.id);
+    delete state.evals[e.id];
+    enregistrer();
+    fermerFeuille();
+    rendre();
+    toast(`${e.prenom} a été supprimé·e de la liste.`);
+  },
+  "filtre-fiche": el => { ui.filtreFiche = el.dataset.f; rendre(); },
+  "replier": el => {
+    const ouvert = el.getAttribute("aria-expanded") === "true";
+    el.setAttribute("aria-expanded", String(!ouvert));
+    const corps = document.getElementById(el.getAttribute("aria-controls"));
+    const id = el.dataset.id;
+    if (corps && !ouvert && corps.dataset.aDessiner) {
+      const s = ui.sous[ui.onglet];
+      const eleve = s && state.eleves.find(e => e.id === s.eleveId);
+      const d = CAT.domaines.find(x => x.id === id);
+      if (eleve && d) {
+        const visibles = new Set(compsFiltre(ui.filtreFiche).filter(c => !ui.ficheNonEvaluees || !niveauDe(eleve.id, c.id)).map(c => c.id));
+        corps.innerHTML = corpsDomaineFiche(eleve, d, visibles);
+        delete corps.dataset.aDessiner;
+      }
+    }
+    if (corps) corps.hidden = ouvert;
+    if (el.dataset.zone === "fiche") {
+      if (ui.filtreFiche === "tout") { if (ouvert) ui.ficheOuvertsTout.delete(id); else ui.ficheOuvertsTout.add(id); }
+      else if (ouvert) ui.ficheReplies.add(id); else ui.ficheReplies.delete(id);
+    }
+    else if (el.dataset.zone === "choix") {
+      const tete = el.closest(".choix-tete");
+      if (tete) tete.dataset.ouvert = String(!ouvert);
+      if (!ui.rechercheChoix.trim()) { if (ouvert) ui.choixOuverts.delete(id); else ui.choixOuverts.add(id); }
+    }
+    else if (!ui.recherche.trim()) { if (ouvert) ui.progOuverts.delete(id); else ui.progOuverts.add(id); }
+  },
+  "texte-complet": el => {
+    const ouvert = el.getAttribute("aria-expanded") === "true";
+    el.setAttribute("aria-expanded", String(!ouvert));
+    const t = document.getElementById(el.getAttribute("aria-controls"));
+    if (t) t.hidden = ouvert;
+    if (ouvert) ui.textesOuverts.delete(el.dataset.comp); else ui.textesOuverts.add(el.dataset.comp);
+  },
+  "texte-eval": el => {
+    const ouvert = el.getAttribute("aria-expanded") === "true";
+    el.setAttribute("aria-expanded", String(!ouvert));
+    const t = $("#eval-texte");
+    if (t) t.hidden = ouvert;
+  },
+  "eval-legende": el => {
+    ui.legendeOuverte = !ui.legendeOuverte;
+    el.setAttribute("aria-expanded", String(ui.legendeOuverte));
+    const l = $("#eval-legende");
+    if (l) l.hidden = !ui.legendeOuverte;
+  },
+  "ouvrir-comp": el => ouvrirFicheComp(el.dataset.id),
+  "deplier": el => {
+    const ouvert = el.getAttribute("aria-expanded") === "true";
+    el.setAttribute("aria-expanded", String(!ouvert));
+    const cible = document.getElementById(el.getAttribute("aria-controls") || "");
+    if (cible) cible.hidden = ouvert;
+  },
+  "mois-defaut": el => {
+    const id = el.dataset.id;
+    delete state.planning[id];
+    enregistrer();
+    ouvrirFicheComp(id);
+    rendre();
+  },
+  "modifier-comp": el => ouvrirFormComp(el.dataset.id),
+  "comp-enregistrer": () => enregistrerComp(),
+  "comp-texte-origine": el => {
+    delete state.modifs[el.dataset.id];
+    enregistrer();
+    fermerFeuille();
+    rendre();
+    toast("Texte du programme rétabli.");
+  },
+  "masquer-comp": el => masquerComp(el.dataset.id),
+  "reafficher-comp": el => {
+    state.masquees = state.masquees.filter(x => x !== el.dataset.id);
+    enregistrer();
+    rendre();
+    toast("Compétence réaffichée.");
+  },
+  "retablir-mois": () => retablir("mois"),
+  "retablir-textes": () => retablir("textes"),
+  "retablir-masquees": () => retablir("masquees"),
+  "basculer-mois": el => {
+    const id = el.dataset.id, m = Number(el.dataset.mois);
+    const actuel = moisDe(id);
+    fixerMois(id, actuel.includes(m) ? actuel.filter(x => x !== m) : [...actuel, m]);
+    enregistrer();
+    ouvrirFicheComp(id);
+    const b = $(`#feuille [data-action="basculer-mois"][data-mois="${m}"]`);
+    if (b) b.focus();
+    rendre();
+  },
+  "evaluer-comp": el => ouvrirEvaluation(el.dataset.id),
+  "choisir-mois": el => { ui.mois = Number(el.dataset.mois); masquerToast(); rendre(); },
+  "mois-reel": () => { ui.mois = moisParDefaut(); masquerToast(); rendre(); },
+  "nouvelle-perso": () => ouvrirFormPerso(null),
+  "modifier-perso": el => ouvrirFormPerso(el.dataset.id),
+  "supprimer-perso": el => supprimerPerso(el.dataset.id),
+  "perso-mois": el => {
+    const m = Number(el.dataset.mois), f = ui.formPerso;
+    if (!f) return;
+    if (f.mois.has(m)) f.mois.delete(m); else f.mois.add(m);
+    el.setAttribute("aria-pressed", String(f.mois.has(m)));
+  },
+  "perso-enregistrer": () => enregistrerPerso(),
+  "apercu-profil": el => ouvrirApercu(el.dataset.id),
+  "fermer-apercu": () => fermerApercu(),
+  "imprimer-profil": el => imprimerProfil(el.dataset.id),
+  "telecharger-profil": el => telechargerProfil(el.dataset.id),
+  "theme": el => { prefs.theme = el.dataset.theme; sauverPrefs(); appliquerTheme(); rendre(); },
+  "deconnexion": () => { if (quandDeconnexion) quandDeconnexion(); },
+  "recharger": () => location.reload(),
+  "fermer-feuille": () => fermerFeuille(),
+};
+
+function appliquerTheme() {
+  const t = prefs.theme;
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  // Couleur de la barre du téléphone : suit le réglage de l'appli (sinon celui du système).
+  $$('meta[name="theme-color"]').forEach(m => {
+    if (!m.dataset.origine) m.dataset.origine = m.getAttribute("content");
+    m.setAttribute("content", t === "light" ? "#FFFFFF" : t === "dark" ? "#1A2040" : m.dataset.origine);
+  });
+}
+
+function installerEcouteurs() {
+  const bloquerFantome = e => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    const d = t.closest("dialog");
+    if (d && d.open) return;
+    const now = performance.now();
+    const bloque = now < gardes.feuilleJusqua
+      || (now < gardes.vueJusqua && t.closest("#contenu") && !t.closest(".barre-outils"));
+    if (bloque) { if (e.cancelable) e.preventDefault(); e.stopPropagation(); }
+  };
+  ["touchstart", "mousedown", "click"].forEach(type => document.addEventListener(type, bloquerFantome, { capture: true, passive: false }));
+  document.addEventListener("click", e => {
+    const el = e.target.closest("[data-action]");
+    if (!el || el.disabled) return;
+    const fn = ACTIONS[el.dataset.action];
+    if (!fn) return;
+    if (el.tagName === "A") e.preventDefault();
+    const now = performance.now();
+    if (el === gardes.dernier && now - gardes.dernierT < 400) return;   // double toucher : on n'agit qu'une fois
+    gardes.dernier = el; gardes.dernierT = now;
+    fn(el, e);
+  });
+  document.addEventListener("change", e => {
+    const t = e.target;
+    if (t.matches('select[data-role="niveau"]')) {
+      if (definirNiveau(t.dataset.eleve, t.dataset.comp, t.value)) majApresNiveau(t);
+    } else if (t.dataset.role === "choix-comp") {
+      if (planifier(t.dataset.id, ui.mois, t.checked)) enregistrer();
+      majGroupesChoix();
+    } else if (t.dataset.role === "choix-groupe") {
+      const cont = document.querySelector(`[data-conteneur="${t.dataset.groupe}"]`);
+      let change = false;
+      if (cont) cont.querySelectorAll('input[data-role="choix-comp"]').forEach(c => {
+        c.checked = t.checked;
+        if (planifier(c.dataset.id, ui.mois, t.checked)) change = true;
+      });
+      if (change) enregistrer();
+      majGroupesChoix();
+    } else if (t.id === "fiche-non-evaluees") {
+      ui.ficheNonEvaluees = t.checked;
+      rendre();
+    } else if (t.id === "perso-domaine") {
+      $("#perso-sous-domaine").innerHTML = optionsSousDomaines(t.value, null);
+    } else if (t.id === "reglage-nom" || t.id === "reglage-annee") {
+      enregistrer(); // une écriture quand le champ est quitté, pas une par lettre (EG-6)
+    } else if (t.id === "reglage-niveau") {
+      if (NIVEAUX_CLASSE.some(n => n.id === t.value && n.dispo)) { state.classe.niveau = t.value; enregistrer(); rendre(); }
+    }
+  });
+  document.addEventListener("input", e => {
+    const t = e.target;
+    if (t.id === "recherche-programme") {
+      ui.recherche = t.value;
+      const l = $("#programme-liste");
+      if (l) l.innerHTML = listeProgrammeHTML();
+    } else if (t.id === "recherche-choix") {
+      ui.rechercheChoix = t.value;
+      const l = $("#choix-liste");
+      if (l) { l.innerHTML = listeChoixHTML(); majGroupesChoix(); }
+    } else if (t.id === "reglage-nom") {
+      state.classe.nom = t.value.slice(0, 80); rendreEntete();
+    } else if (t.id === "reglage-annee") {
+      state.classe.annee = t.value.slice(0, 20); rendreEntete();
+    } else if (t.id === "ajout-prenoms") {
+      majBoutonAjout();
+    } else if (t.id === "perso-libelle") {
+      $("#perso-erreur").textContent = "";
+    }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    if (e.target.id === "renommer-prenom") { e.preventDefault(); const b = $('[data-action="renommer-valider"]'); if (b) b.click(); }
+    else if (e.target.id === "recherche-programme" || e.target.id === "recherche-choix") { e.preventDefault(); e.target.blur(); }
+  });
+  const f = $("#feuille");
+  f.addEventListener("click", e => { if (e.target === f) fermerFeuille(); });
+  f.addEventListener("close", () => {
+    gardes.feuilleJusqua = performance.now() + 350;
+    const cb = ui.apresFermeture; ui.apresFermeture = null; ui.formPerso = null;
+    f.innerHTML = "";
+    const silencieux = f.dataset.silencieux === "1";
+    delete f.dataset.silencieux;
+    const s = historique.etat();
+    if (!silencieux && s && s.type === "feuille") historique.reculer();
+    if (cb) cb();
+    reprendreApresSaisie();
+  });
+  $("#confirmation").addEventListener("close", () => { gardes.feuilleJusqua = performance.now() + 350; delete $("#confirmation").dataset.silencieux; reprendreApresSaisie(); });
+  $("#contenu").addEventListener("focusout", () => reprendreApresSaisie());
+  window.addEventListener("popstate", surPopstate);
+  window.addEventListener("hashchange", () => {
+    const id = (location.hash || "").replace(/^#/, "");
+    if (ONGLETS.some(o => o.id === id) && id !== ui.onglet) surPopstate({ state: null });
+  });
+  window.addEventListener("online", () => majEtatSauvegarde());
+  window.addEventListener("offline", () => majEtatSauvegarde());
+}
+
+/* =====================================================================
+   Démarrage
+   ===================================================================== */
+
+/* =====================================================================
+   Tranche 2 : état, programme et données en ligne (DC-22 à DC-29, DC-33)
+   ===================================================================== */
+let state = etatDepuisDocs(null, []);
+// Ce que la base contient, vu de cet appareil (écritures en attente comprises) : chaque geste s'écrit par différence avec lui.
+let base = copie(state);
+
+// Thème : propre à chaque appareil (choix 20), aucune donnée d'élève.
+let prefs = { theme: lireTheme() };
+function lireTheme() {
+  try { const t = localStorage.getItem("skools:theme"); return ["auto", "light", "dark"].includes(t) ? t : "auto"; }
+  catch { return "auto"; }
+}
+function sauverPrefs() {
+  try { localStorage.setItem("skools:theme", prefs.theme); } catch { /* navigation privée : thème non gardé */ }
+}
+
+// Petit programme inventé (DC-27) ; les vrais programmes arrivent en tranche 5.
+const PROGRAMME_URL = "programmes/gs-invente.json";
+const PROGRAMME_INTROUVABLE = "Programme introuvable. Recharge la page.";
+async function chargerProgramme() {
+  try {
+    const r = await fetch(PROGRAMME_URL, { cache: "no-cache" });
+    if (!r.ok) throw new Error(`programme : ${r.status}`);
+    const brut = await r.json();
+    PROG.meta = brut && brut.programme && typeof brut.programme === "object" ? brut.programme : {};
+    PROG.domaines = Array.isArray(brut && brut.domaines) ? brut.domaines : [];
+    PROG.erreur = PROG.domaines.length ? "" : PROGRAMME_INTROUVABLE;
+  } catch {
+    PROG.meta = {}; PROG.domaines = []; PROG.erreur = PROGRAMME_INTROUVABLE;
+  }
+}
+
+let donnees = null;          // abonnements et écritures (donnees.js), le temps d'une connexion
+let mailConnecte = "";
+let quandDeconnexion = null;
+let docClasse = null, docsEleves = [];
+let recu = { classe: false, eleves: false };
+let attente = new Set(), attenteAffichee = "";   // élèves créés ici, pas encore reçus par le serveur (DC-17)
+let enVol = 0;               // écritures envoyées, pas encore confirmées par le serveur
+let erreurEcriture = "", erreurLecture = "";
+let enAttente = false, minuteurAttente = 0;
+let ecouteursPoses = false;
+
+// Une note : la précédente passe dans l'historique (US-4), écrite seule (evals.<cid>).
+function definirNiveau(eid, cid, n) {
+  const ev = state.evals[eid] || {};
+  const nouvelle = nouvelleEvaluation(ev[cid] || null, n, aujourdhui());
+  if (!nouvelle) return false;
+  state.evals[eid] = { ...ev, [cid]: nouvelle };
+  enregistrer();
+  return true;
+}
+
+// Appelé après chaque geste qui change l'état : écrit tout de suite ce qui a changé, au plus une écriture par document.
+function enregistrer() {
+  if (!ui.pret || !donnees) return;
+  const ops = ecrituresEntre(base, state);
+  base = copie(state);
+  if (!ops.length) return;
+  donnees.ecrire(ops).forEach((p, i) => {
+    const op = ops[i];
+    enVol++;
+    p.catch(e => {
+      // Élève supprimé sur un autre appareil pendant qu'une feuille était ouverte ici (les règles refusent alors
+      // la modification) : il n'est plus dans le dernier envoi du serveur, rien à recharger.
+      if (op.doc === "eleve" && !op.creer && !docsEleves.some(x => x.id === op.id)) { toast("Cet élève a été supprimé sur un autre appareil."); return; }
+      erreurEcriture = messageEcriture(e); rendreBandeaux();
+    })
+      .finally(() => { enVol--; majEtatSauvegarde(); });
+  });
+  majEtatSauvegarde();
+}
+// DC-29 : le SDK a déjà annulé la modification sur l'écran ; on dit pourquoi, en français.
+function messageEcriture(e) {
+  const code = e && e.code;
+  if (code === "permission-denied") return "Modification refusée. Recharge la page.";
+  if (code === "resource-exhausted") return "Trop de modifications aujourd'hui, réessaie demain.";
+  return MESSAGE_PAR_DEFAUT;
+}
+
+// Une feuille ouverte ou un texte en cours de saisie attend : un envoi reçu ne doit pas effacer ce que l'instit tape (DC-24).
+function differer() {
+  if ([$("#feuille"), $("#confirmation")].some(d => d && d.open)) return true;
+  const a = document.activeElement;
+  return !!(a && a.matches && a.matches("#contenu input:not([type=checkbox]):not([type=radio]), #contenu textarea"));
+}
+function reprendreApresSaisie() {
+  if (!enAttente) return;
+  clearTimeout(minuteurAttente);
+  minuteurAttente = setTimeout(() => { if (enAttente) appliquerDocs(); }, 300);
+}
+
+function appliquerDocs() {
+  if (!ui.pret) {
+    // DC-24 et DC-33 : « Chargement… » tant que la classe et les élèves ne sont pas arrivés du serveur, une seule fois.
+    if (!(recu.classe && recu.eleves)) return;
+    ui.pret = true;
+    state = etatDepuisDocs(docClasse, docsEleves);
+    base = copie(state);
+    attenteAffichee = cleAttente();
+    rendre();
+    return;
+  }
+  if (differer()) { enAttente = true; return; }
+  enAttente = false;
+  const nouveau = etatDepuisDocs(docClasse, docsEleves);
+  base = copie(nouveau);
+  const cle = cleAttente();
+  if (egal(nouveau, state) && cle === attenteAffichee) { majEtatSauvegarde(); return; }
+  attenteAffichee = cle;
+  const s = ui.sous[ui.onglet];
+  const ficheSupprimee = s && s.type === "fiche" && !nouveau.eleves.some(e => e.id === s.eleveId);
+  state = nouveau;
+  rendre();
+  if (ficheSupprimee) toast("Cet élève a été supprimé sur un autre appareil.");
+}
+function surClasse(data, depuisServeur) {
+  docClasse = data;
+  if (depuisServeur) recu.classe = true;
+  appliquerDocs();
+}
+const cleAttente = () => [...attente].sort().join(" ");
+function surEleves(liste, depuisServeur) {
+  docsEleves = liste;
+  attente = new Set(liste.filter(e => e.enAttente).map(e => e.id));
+  if (depuisServeur) recu.eleves = true;
+  appliquerDocs();
+}
+function surErreurLecture() {
+  erreurLecture = "Impossible de lire ta classe. Recharge la page.";
+  rendreBandeaux();
+}
+
+function majEtatSauvegarde() {
+  const el = $("#etat-sauvegarde");
+  if (!el) return;
+  let html, ok = false;
+  if (!ui.pret) html = `<span>Connexion…</span>`;
+  else if (enVol > 0) html = `<span>Enregistrement…</span>`;
+  else { html = `<span>Tout est enregistré</span>${ICONES.coche}`; ok = true; }
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  el.classList.toggle("ok", ok);
+}
+function rendreBandeaux() {
+  const b = [];
+  if (erreurLecture) b.push(bandeau("attention", esc(erreurLecture), `<button class="bouton-petit" data-action="recharger">Recharger</button>`));
+  // DC-11 : le document de classe est créé avant l'ouverture des écrans ; absent du serveur, aucune modification de la classe ne passerait.
+  else if (ui.pret && recu.classe && docClasse === null) b.push(bandeau("attention", "Ta classe n'a pas pu être créée. Recharge la page.", `<button class="bouton-petit" data-action="recharger">Recharger</button>`));
+  if (erreurEcriture) b.push(bandeau("attention", esc(erreurEcriture), `<button class="bouton-petit" data-action="recharger">Recharger</button>`));
+  const html = b.join("");
+  const zone = $("#bandeaux");
+  if (zone.dataset.html !== html) { zone.innerHTML = html; zone.dataset.html = html; }
+}
+
+/* ---------- Entrée et sortie, appelées par app.js ---------- */
+export async function demarrerEcrans({ donnees: d, mail, surDeconnexion }) {
+  arreterEcrans();
+  donnees = d;
+  mailConnecte = String(mail ?? "");
+  quandDeconnexion = surDeconnexion || null;
+  if (!ecouteursPoses) { installerEcouteurs(); ecouteursPoses = true; }
+  appliquerTheme();
+  const h = (location.hash || "").replace(/^#/, "");
+  ui.onglet = ONGLETS.some(o => o.id === h) ? h : "eleves";
+  historique.ecrire("replaceState", "liste");
+  rendreOnglets();
+  rendre();
+  await chargerProgramme();
+  if (donnees !== d) return; // déconnexion pendant le chargement
+  d.suivre({ classe: surClasse, eleves: surEleves, erreur: surErreurLecture });
+}
+
+// Déconnexion (DC-10) : plus d'abonnement, plus rien de la classe en mémoire ni à l'écran.
+export function arreterEcrans() {
+  if (donnees) donnees.arreter();
+  donnees = null;
+  clearTimeout(minuteurAttente);
+  enAttente = false; enVol = 0; erreurEcriture = ""; erreurLecture = "";
+  docClasse = null; docsEleves = []; recu = { classe: false, eleves: false };
+  attente = new Set(); attenteAffichee = "";
+  ui.pret = false;
+  ui.sous = { eleves: null, programme: null, mois: null, reglages: null };
+  ui.scroll = {}; ui.recherche = ""; ui.rechercheChoix = "";
+  state = etatDepuisDocs(null, []);
+  base = copie(state);
+  mailConnecte = "";
+  const f = $("#feuille");
+  if (f && f.open) { f.dataset.silencieux = "1"; fermerFeuille(); }
+  const c = $("#confirmation");
+  if (c && c.open) { c.dataset.silencieux = "1"; c.close(); }
+  masquerToast();
+  const contenu = $("#contenu");
+  // « Chargement… » plutôt qu'un écran vide pendant la création de la classe (app.js) ; rien de l'ancienne classe.
+  if (contenu) { contenu.innerHTML = htmlVue(); contenu.dataset.vue = ""; }
+  const zone = $("#bandeaux");
+  if (zone) { zone.innerHTML = ""; zone.dataset.html = ""; }
+  for (const id of ["#nom-classe", "#entete-annee"]) { const el = $(id); if (el) el.textContent = ""; }
+}
