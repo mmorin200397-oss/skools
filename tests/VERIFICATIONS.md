@@ -185,3 +185,56 @@ Boîte noire dans le navigateur intégré (onglets déjà connectés au compte d
 - **Écartées** : aucune.
 - **Contre-relecture** (même agent, 2026-12-16) : RD-1 à RD-8 fermées ; RD-9 en partie, la note disait à tort que l'écran est mis à jour avant `enregistrer()`. Phrase corrigée. Aucun défaut nouveau, verdict « conception acceptée ».
 - **Choix à valider par l'utilisateur** : 24 à 28 dans `SPEC.md`.
+
+### Tests automatiques (2026-12-16)
+- Toute la suite (commande d'`AGENTS.md`, règles envoyées sur le projet de dev) : 94 sur 94, code de sortie 0, après les corrections du choix 27 et d'ANO-1 (86 sur 86 au commit `b0e371a`). `logique.js` : 98 % des lignes, 91 % des branches.
+- Fonctions pures de la tranche (`peutOuvrir`, `doitMarquer`, `liaison`, `etatSauvegarde`, `compterAttente`, `envoiRetarde`, `suiteRefus`, `existeAvecReessais`, `texteDeconnexion`, `clesAEffacer`, `demarrageAppareil`, `creerGuichet`) : tests vus rouges (fonctions absentes), puis verts. Notes concurrentes (US-4.4) : test REST dans `regles-acces.test.mjs`.
+- Pas de test automatique pour `app.js`, `ecrans.js` et `donnees.js` (code du navigateur) : leur preuve est la vérification ci-dessous.
+
+### Vérification dans le navigateur (127.0.0.1:3232, projet de dev, compte d'essai inventé, outil d'essai `docs/essai-hors-ligne-sw.js`, onglets « seed » et « tab-1 »)
+- Inscription : faux bandeau « Ta classe n'a pas pu être créée » trouvé (la transaction finit avant que l'abonnement reçoive le document). Test rouge sur `peutOuvrir`, correction, rejoué : « Tout est enregistré en ligne ».
+- Appareil neuf sans réseau (DC-36) : « Chargement… », puis après 4 s « Hors ligne : ta classe s'affichera au retour du réseau. », aucune écriture. Réseau rendu sans recharger : la classe arrive en 4 s, marque `skools:recue` posée, pas de bandeau.
+- US-5.1 et US-5.3 : classe déjà reçue ouverte hors ligne depuis le cache en moins de 0,1 s, « Hors ligne : aucune modification en attente », puis « Hors ligne : 1 modification en attente » après une note.
+- DC-17 (repris de la tranche 2) : élève ajouté hors ligne, « Zoé — en attente d'envoi ».
+- EG-3 : note affichée en 1,4 ms, rechargement immédiat hors ligne : notes gardées, « Hors ligne : 4 modifications en attente ».
+- US-5.2, US-4.3, US-4.4 : second appareil simulé par REST pendant que la page est hors ligne. Réseau rendu, sans geste : tout est parti en 28 s, car l'outil d'essai ne déclenche pas l'événement « online » d'un vrai réseau ; à mesurer sur un vrai réseau en recette.
+- US-5.4 : note hors ligne, page fermée, rouverte en ligne : la note part seule (sur le serveur en 0,6 s).
+- DC-40 : élève supprimé par REST pendant qu'on le note hors ligne. Trouvé à la vérification : au retour du réseau, le refus arrive avant que Firestore se dise en ligne, et la lecture échoue ; `existeAvecReessais` (test rouge puis vert). Rejoué : « Cet élève a été supprimé sur un autre appareil. » en 3,5 s, l'élève disparaît, pas de bandeau rouge. Une suppression refusée donne le bandeau (`suiteRefus`, point 2 repris de la tranche 2).
+- DC-39 (point 1 repris de la tranche 2) : en mode « ecritures », le bandeau « Tes modifications attendent sur cet appareil… » apparaît, puis disparaît au retour, avec « Tout est enregistré en ligne ».
+- EG-2 au volume d'EG-1 : 32 élèves de volume créés par REST (320 notes à 10 niveaux d'historique chacun) : note affichée en 58 ms (seuil 0,5 s). Volume effacé ensuite.
+- Choix 24 : confirmation avec N ; « Annuler » garde la session, rien d'effacé.
+- DC-38 : « Se déconnecter quand même » avec deux onglets ouverts : les deux sur l'écran de connexion, bouton actif, plus de base Firestore, aucune clé `skools:`, aucun prénom dans la page. Effacement bloqué par une connexion IndexedDB brute dans l'autre onglet : « Ferme les autres onglets de Skools, puis recharge la page. », bouton inactif, `skools:effacer` reste ; connexion fermée puis rechargement : tout effacé.
+- Choix 27 revu (commit `2d160f4`), sans compte connecté :
+  - base Firestore et clés `skools:recue:…` et `skools:ouverte` laissées sur l'appareil : au rechargement, base et clés effacées, thème gardé, bouton actif ;
+  - base sans clé de Skools : gardée, rien d'effacé ;
+  - effacement bloqué par une connexion brute dans l'autre onglet : message, bouton inactif, clés gardées ; après fermeture et rechargement, tout effacé.
+- Console : seulement les journaux réseau de Firestore hors ligne, aucune erreur de l'appli.
+
+### Relecture du code (2026-12-16)
+- **code-review** (niveau high, avant le commit `b0e371a`) : 5 remarques mineures.
+  - Corrigées : N trop grand d'une unité pendant la relecture qui suit un refus (`enVol` décrémenté dès la réponse) ; `existeSurServeur` pouvait lever une erreur juste après « Se déconnecter » (fonction async avec try/catch).
+  - Laissées : message « supprimé ailleurs » possiblement affiché deux fois (le second remplace le premier) ; textes longs de l'indicateur qui coupent le nom de classe sur un écran étroit (à voir sur un vrai appareil) ; copie complète de l'état à chaque note (54 ms au volume d'EG-1 sur le PC, déjà là en tranche 2 ; à mesurer sur la tablette en recette).
+- **security-review** (sur le commit `b0e371a`) : une faille de confiance 8, gravité moyenne. Une session coupée sans « Se déconnecter » (mot de passe changé ailleurs, compte supprimé) laissait les prénoms et les notes dans le cache de l'appareil, lisibles par la personne suivante d'un appareil partagé.
+  - Correction : choix 27 revu (l'appareil s'efface), `demarrageAppareil` et la marque `skools:ouverte` (DC-38), 5 tests vus rouges puis verts, commit `2d160f4`.
+  - La correction proposée par la relecture (dans la branche « compte perdu » d'`onAuthStateChanged`) ne couvrait pas son propre scénario : Firebase Auth retire une session refusée pendant son démarrage, donc l'appli démarre déjà sans compte. La correction est au démarrage.
+  - Écartés après examen : injection dans les nouveaux textes (tout passe par `esc()` ou est fixe), écritures d'un compte envoyées sous un autre (Firestore range la file par compte, règles du serveur), course de deux onglets pendant l'effacement (échoue fermé, bouton inactif).
+
+### Contre-vérification indépendante (agent `testeur`, 2026-12-16, commit `2d160f4`)
+- **Conformes** :
+  - US-5.3 et US-5.1 : « Connexion… » 4 s puis « Hors ligne : aucune modification en attente » ; classe affichée depuis l'appareil ; « 1 modification en attente » après une note ; « Essai A — en attente d'envoi ».
+  - US-5.2 : réseau rendu sans geste, « Tout est enregistré en ligne » en 0,5 s.
+  - US-5.4 : note hors ligne, rechargement hors ligne, réseau rendu : la note part seule (6,7 s), retrouvée après un rechargement en ligne.
+  - Choix 26 : bandeau de retard à 20,8 s, disparu au retour du réseau.
+  - Choix 24 : « 1 modification n'est pas encore enregistrée en ligne. Si tu te déconnectes maintenant, elle sera perdue. », « Annuler » garde la session.
+  - Console : aucune erreur de l'appli ; le prénom piégé reste du texte.
+- **ANO-1** (majeure, trouvée par le testeur) : après « Annuler » sur « Se déconnecter », le « Supprimer » suivant d'un élève déconnectait et effaçait l'appareil, modifications en attente comprises.
+  - Cause : `confirmer()` ne se terminait qu'à l'événement « close » de la fenêtre. Dans le navigateur intégré, cet événement n'arrive pas (mesuré : rien en 3 s, pane caché). La demande de déconnexion restait donc ouverte et prenait la réponse « oui » de la demande suivante. Sur un appareil qui montre la page, l'événement arrive en quelques millisecondes (mesuré : 3 ms, pane affiché).
+  - Correction : la réponse est prise au clic ; une demande nouvelle répond « non » à l'ancienne ; un « close » en retard ne ferme pas la fenêtre suivante (`creerGuichet`, 3 tests vus rouges puis verts), commit `df98f14`.
+  - Rejoué par le développeur, l'événement « close » de la fenêtre bloqué pour reproduire le cas : modification en attente, « Se déconnecter », « Annuler », puis « Supprimer Essai A » : élève supprimé, session gardée, pas d'effacement. Réseau rendu : tout parti en 17 s, « Essai A » absent après rechargement.
+- **ANO-2** (observation) : après l'effacement, `localStorage` garde trois clés de Firestore (`firestore_zombie_…`, `firestore_online_state_…`, `firestore_sequence_number_…`). Elles ne contiennent ni prénom ni note (relecture de sécurité, même constat) ; laissées.
+- **Étape 6 du testeur** (choix 27, page ouverte) : non jouée, la session était perdue par ANO-1. Rejouée par le développeur :
+  - supprimer l'entrée de session de Firebase Auth depuis un autre onglet ne se voit pas dans l'onglet ouvert (rien en 44 s) : ce n'est pas ainsi que Firebase coupe une session ;
+  - `signOut` appelé dans la page sans passer par « Se déconnecter », comme Firebase le fait quand il refuse une session (`_logoutIfInvalidated`) : la page se recharge en 67 ms, écran de connexion, bouton actif, plus de base Firestore, aucune clé `skools:`, aucun prénom dans la page.
+- **Nettoyage** : « Essai A » supprimé ; Zoé garde les notes d'essai du testeur (projet de dev). Outil d'essai désinscrit du navigateur intégré et son cache effacé : la session précédente l'avait laissé en mode « tout », ce qui coupait le réseau (« Pas de connexion internet » à la connexion). Le fichier `docs/essai-hors-ligne-sw.js` reste, hors Git, pour la recette.
+- **Non vérifié dans la tranche** : la vraie fin de session (mot de passe changé) ; un vrai réseau coupé sur une tablette et le délai de retour (28 s, 17 s et 6,7 s avec l'outil d'essai, qui ne déclenche pas l'événement « online ») ; la page ouverte sans réseau (tranche 7) ; le quota réellement épuisé ; la navigation privée et le repli en mémoire ; le cache effacé par le navigateur (choix 28). Pas de test automatique pour `app.js`, `ecrans.js` et `donnees.js`.
+- **Choix à valider par l'utilisateur** : 24 à 28 dans `SPEC.md` (le 27 revu après la relecture de sécurité).
