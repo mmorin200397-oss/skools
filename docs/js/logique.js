@@ -261,7 +261,9 @@ export function ecrituresEntre(avant, apres) {
 
 // ---------- Tranche 3 : hors ligne (DC-35 à DC-40) ----------
 // DC-35 : clés de l'appareil, sans prénom ni note.
-export const CLES = { effacer: "skools:effacer", recue: (uid) => `skools:recue:${uid}`, attente: (uid) => `skools:attente:${uid}` };
+export const CLES = {
+  effacer: "skools:effacer", ouverte: "skools:ouverte", recue: (uid) => `skools:recue:${uid}`, attente: (uid) => `skools:attente:${uid}`,
+};
 
 // DC-36 : le verrou « Chargement… » s'ouvre par le serveur, ou par le cache sur un appareil qui a déjà reçu la classe.
 // assurer : création de la classe "aucune" (pas lancée), "en-cours", "reussie" (le document va arriver) ou "echouee".
@@ -330,3 +332,8 @@ export function texteDeconnexion(n) {
 }
 // DC-38 : après « Se déconnecter », plus aucune clé de Skools sur l'appareil, sauf le thème (choix 20).
 export const clesAEffacer = (cles) => cles.filter((c) => c.startsWith("skools:") && c !== "skools:theme");
+// DC-38, choix 27 : au démarrage, l'appareil s'efface avant toute connexion si une déconnexion n'a pas fini (drapeau),
+// ou si la session a été coupée sans « Se déconnecter » alors que l'appareil garde des données de Skools.
+export function demarrageAppareil({ drapeau, connecte, cles }) {
+  return { deconnecter: drapeau && connecte, effacer: drapeau || (!connecte && clesAEffacer(cles).length > 0) };
+}

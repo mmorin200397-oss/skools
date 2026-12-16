@@ -9,7 +9,7 @@ import {
   doc, runTransaction, serverTimestamp,
 } from "../vendor/firebase-13.5.1/firebase-firestore.js";
 import { CONFIG_DEV, CONFIG_REEL, HOTE_REEL } from "./config.js";
-import { choisirConfig, messageErreur, verifierInscription, clesAEffacer, CLES } from "./logique.js";
+import { choisirConfig, messageErreur, verifierInscription, clesAEffacer, demarrageAppareil, CLES } from "./logique.js";
 import { creerDonnees } from "./donnees.js";
 import { demarrerEcrans, arreterEcrans } from "./ecrans.js";
 
@@ -30,6 +30,11 @@ const MESSAGE_BLOQUE = "Ferme les autres onglets de Skools, puis recharge la pag
 
 const lireCle = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
 const ecrireCle = (cle, valeur) => { try { localStorage.setItem(cle, valeur); } catch { /* stockage refusé */ } };
+const lireCles = () => {
+  const cles = [];
+  try { for (let i = 0; i < localStorage.length; i++) cles.push(localStorage.key(i)); } catch { /* stockage refusé */ }
+  return cles;
+};
 const borne = (promesse, ms) => Promise.race([promesse, new Promise((_, non) => setTimeout(() => non(new Error("délai dépassé")), ms))]);
 
 // ---------- Écrans ----------
@@ -73,9 +78,7 @@ async function effacerAppareil() {
     return false; // un autre onglet garde la base ouverte : skools:effacer reste posé
   }
   try {
-    const cles = [];
-    for (let i = 0; i < localStorage.length; i++) cles.push(localStorage.key(i));
-    clesAEffacer(cles).forEach((c) => localStorage.removeItem(c));
+    clesAEffacer(lireCles()).forEach((c) => localStorage.removeItem(c));
   } catch { /* stockage refusé : rien à retirer */ }
   return true;
 }
@@ -91,20 +94,22 @@ async function deconnecter() {
   location.reload();
 }
 
-// Au démarrage, une déconnexion pas finie se termine avant toute connexion (DC-38).
+// Au démarrage, avant toute connexion (DC-38) : une déconnexion pas finie se termine ; une session coupée sans
+// « Se déconnecter » (choix 27) efface l'appareil. Firebase Auth retire une session refusée pendant authStateReady.
 const demarrage = (async () => {
-  if (lireCle(CLES.effacer) !== "1") return true;
   await auth.authStateReady();
-  if (auth.currentUser) {
+  const etapes = demarrageAppareil({ drapeau: lireCle(CLES.effacer) === "1", connecte: !!auth.currentUser, cles: lireCles() });
+  if (etapes.deconnecter) {
     try { await signOut(auth); } catch { /* réessayée au prochain démarrage */ }
   }
-  return effacerAppareil();
+  return etapes.effacer ? effacerAppareil() : true;
 })();
 
 // ---------- Connexion ----------
 onAuthStateChanged(auth, async (utilisateur) => {
   const passage = ++generation;
-  // Compte disparu dans un autre onglet, ou session coupée : recharger ferme le cache de cette page (DC-38, choix 27).
+  // Compte disparu dans un autre onglet, ou session coupée : recharger ferme le cache de cette page, puis le démarrage
+  // efface l'appareil (DC-38, choix 27).
   if (!utilisateur && avaitCompte && !enDeconnexion) {
     location.reload();
     return;
@@ -118,6 +123,7 @@ onAuthStateChanged(auth, async (utilisateur) => {
     return;
   }
   avaitCompte = true;
+  ecrireCle(CLES.ouverte, "1"); // avant que Firestore démarre : l'appareil peut garder des données (choix 27)
   montrer("app");
   const uid = utilisateur.uid;
   // DC-36 : la classe n'est créée que si cet appareil ne l'a jamais reçue ; les écrans n'attendent pas la transaction.

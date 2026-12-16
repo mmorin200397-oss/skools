@@ -63,7 +63,8 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
   - En plus, dans `localStorage`, sans prénom ni note :
     - `skools:recue:<uid>` = « 1 » : la classe a été reçue du serveur sur cet appareil ;
     - `skools:attente:<uid>` : le nombre d'écritures pas encore confirmées (DC-37) ;
-    - `skools:effacer` = « 1 » : une déconnexion n'a pas fini d'effacer le cache (DC-38).
+    - `skools:effacer` = « 1 » : une déconnexion n'a pas fini d'effacer le cache (DC-38) ;
+    - `skools:ouverte` = « 1 » : un compte a démarré Firestore sur cet appareil, qui peut donc garder des données (DC-38).
   - Une valeur absente ou abîmée vaut un appareil neuf : pas de marque, rien en attente.
 - **DC-36 (tranche 3) Ouverture.** Les écrans démarrent tout de suite après la connexion. Les abonnements et le chargement du programme partent ensemble ; le programme n'attend plus avant les abonnements (RD-7). Le verrou « Chargement… » (DC-24, DC-33 point 5) s'ouvre quand le programme est chargé ou introuvable (DC-27), et dans l'un de deux cas :
   - **par le serveur** : les deux abonnements ont reçu un envoi du serveur, et le document de classe y est, ou `assurerClasse` a échoué, ou n'a pas été lancée. Si elle a réussi, le verrou attend le document, qui arrive avec l'envoi suivant (trouvé à la vérification : à l'inscription, la transaction finit avant que l'abonnement reçoive le document, et la page montrait à tort « Ta classe n'a pas pu être créée ») ;
@@ -106,8 +107,13 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     - Si une session existe encore (page fermée entre les étapes 1 et 3), `signOut` d'abord.
     - Puis l'effacement est réessayé avant toute connexion, Firestore n'étant pas encore démarré.
     - S'il échoue encore, l'écran de connexion dit « Ferme les autres onglets de Skools, puis recharge la page. » et le bouton « Se connecter » reste inactif, pour qu'un autre compte ne s'ouvre pas sur les données du précédent.
-  - **Autres comptes** : `clearIndexedDbPersistence` efface la file de tous les comptes de l'appareil. Une file laissée par une session coupée sans demande (choix 27) part donc aussi ; la confirmation ne compte que le compte connecté.
-  - **Fin de session non demandée** (mot de passe changé ailleurs, jeton refusé) : ce n'est pas « Se déconnecter » (US-1.6), donc le cache n'est pas effacé. Les écritures en attente partiront si la même instit se reconnecte, car Firestore range la file par compte (choix 27, à valider).
+  - **Autres comptes** : `clearIndexedDbPersistence` efface la file de tous les comptes de l'appareil ; la confirmation ne compte que le compte connecté.
+  - **Fin de session non demandée** (mot de passe changé ailleurs, compte supprimé ou désactivé) : Firebase Auth refuse la session et la retire de lui-même. Elle est traitée comme « Se déconnecter », sans confirmation (choix 27, à valider, revu après la relecture de sécurité de la tranche 3 : avant, le cache restait sur l'appareil, lisible par la personne suivante).
+    - Page ouverte : l'onglet qui perd son compte se recharge, comme les autres onglets.
+    - Au démarrage, sans compte connecté, si l'appareil porte une clé `skools:` autre que le thème, l'effacement des étapes 4 et 5 se fait avant toute connexion, avec le même blocage s'il échoue (`demarrageAppareil`). Ce cas ne se voit qu'au démarrage : Firebase Auth refuse la session pendant son propre démarrage, donc le premier `onAuthStateChanged` arrive déjà sans compte (`reloadAndSetCurrentUserOrClear`, constaté dans `docs/vendor/`).
+    - `skools:ouverte` est posée avant que Firestore démarre pour un compte : l'appareil peut garder des prénoms avant même la marque `skools:recue`.
+    - Sans clé (appareil neuf ou déjà effacé), rien n'est effacé : la base n'est pas supprimée sous un autre onglet qui se connecte.
+    - Les écritures en attente de ce compte sont perdues.
   - Le reste d'US-1.6 (preuve complète, page « Tes données ») se fait en tranche 6.
 - **DC-39 (tranche 3) Envoi qui n'aboutit pas.** Remplace le message de quota de DC-29.
   - Avec le cache persistant, une écriture n'est jamais perdue : Firestore la garde et réessaie, même quand le quota du jour est atteint, car il traite `RESOURCE_EXHAUSTED` comme passager (`isPermanentError`).
@@ -124,7 +130,7 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
   - `app.js` : cache persistant, écrans démarrés sans attendre la transaction, déconnexion qui efface dans l'ordre de DC-38, réessai au démarrage, rechargement d'un onglet qui perd son compte.
   - `donnees.js` : remonte l'état de liaison et les documents en attente ; offre `attendreEnvois` (`waitForPendingWrites`) et `existeSurServeur` (`getDocFromServer`).
   - `ecrans.js` : verrou, indicateur, report, bandeau de retard, confirmation de déconnexion, écran d'appareil neuf hors ligne, programme chargé en parallèle.
-  - `logique.js` : fonctions pures `peutOuvrir`, `etatSauvegarde`, `compterAttente`, `envoiRetarde`, `suiteRefus`.
+  - `logique.js` : fonctions pures `peutOuvrir`, `etatSauvegarde`, `compterAttente`, `envoiRetarde`, `suiteRefus`, `demarrageAppareil`.
   - `.gitignore` : l'outil d'essai `docs/essai-hors-ligne-sw.js` (DC-45). Le vrai service worker de la tranche 7 aura un autre nom.
   - US à rejouer : US-1.1, 1.3, 1.5 (rester connectée), déconnexion et page précédente, 3.1, 4.1, 4.2, 4.3 en ligne, élève supprimé ailleurs.
 - **DC-42 (tranche 3) Pannes.**
@@ -176,12 +182,13 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     - DC-39 : en mode « ecritures », le bandeau de retard apparaît après 20 s et disparaît au retour ;
     - choix 24 : confirmation avec N, « Annuler » puis « Se déconnecter quand même » ;
     - DC-38 : après déconnexion, plus de base Firestore dans `indexedDB.databases()` et aucune clé `skools:` sauf le thème. Avec deux onglets, les deux finissent sur l'écran de connexion, sans base restante. Effacement bloqué par une connexion IndexedDB brute ouverte dans un autre onglet : `skools:effacer` reste, message et bouton inactif, puis effacement réussi au rechargement une fois la connexion fermée ;
-    - appareil neuf hors ligne (DC-36) : profil sans cache, message « Hors ligne : ta classe s'affichera… ».
+    - appareil neuf hors ligne (DC-36) : profil sans cache, message « Hors ligne : ta classe s'affichera… » ;
+    - choix 27 : session retirée de Firebase Auth sur l'appareil (simule la session refusée), au démarrage et page ouverte : écran de connexion, bouton actif, plus de base Firestore, aucune clé `skools:` sauf le thème.
   - **Non prouvable dans la tranche** :
     - la page ouverte sans réseau (service worker, tranche 7) ;
     - un vrai réseau coupé sur une tablette, et EG-2 sur la tablette (recette) ;
     - le quota réellement épuisé : il bloquerait les tests du projet de dev pour la journée ; seul le symptôme se prouve (mode « ecritures ») ;
-    - la fin de session non demandée (choix 27) : il faudrait changer le mot de passe du compte d'essai puis le retaper ;
+    - la vraie fin de session non demandée (choix 27) : il faudrait changer le mot de passe du compte d'essai puis le retaper ; elle est simulée (ci-dessus) ;
     - le repli en mémoire quand IndexedDB est refusé, et la navigation privée ;
     - le cache effacé par le navigateur (choix 28) ;
     - une classe vide rouverte hors ligne dans le navigateur : il faudrait un second compte d'essai. Elle se prouve par `peutOuvrir` et par la règle de Firestore citée en DC-36 ;

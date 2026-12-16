@@ -309,6 +309,7 @@ test("DC-33 : chaque champ devient un chemin et une valeur Firestore (valeur, su
 import {
   peutOuvrir, doitMarquer, liaison, etatSauvegarde, texteAvantClasse, lireReport, compterAttente, envoiRetarde,
   suiteRefus, texteDeconnexion, clesAEffacer, messageEcriture, MESSAGE_PAR_DEFAUT as DEFAUT, existeAvecReessais,
+  demarrageAppareil, CLES,
 } from "../../docs/js/logique.js";
 
 const ouverture = (x = {}) => ({
@@ -435,6 +436,34 @@ test("Choix 24 : la déconnexion prévient des modifications pas encore en ligne
 test("DC-38 : la déconnexion retire toutes les clés skools: de l'appareil sauf le thème (choix 20)", () => {
   const cles = ["skools:theme", "skools:recue:A", "skools:attente:A", "skools:recue:B", "skools:effacer", "autre:cle"];
   assert.deepStrictEqual(clesAEffacer(cles).sort(), ["skools:attente:A", "skools:effacer", "skools:recue:A", "skools:recue:B"]);
+});
+
+// Choix 27 (revu après la relecture de sécurité) : une session coupée sans « Se déconnecter » efface l'appareil.
+test("DC-38 : au démarrage, une déconnexion pas finie déconnecte puis efface", () => {
+  assert.deepStrictEqual(demarrageAppareil({ drapeau: true, connecte: true, cles: ["skools:effacer"] }), { deconnecter: true, effacer: true });
+  assert.deepStrictEqual(demarrageAppareil({ drapeau: true, connecte: false, cles: ["skools:effacer"] }), { deconnecter: false, effacer: true });
+});
+
+test("choix 27 : sans compte au démarrage, un appareil qui garde des données de Skools est effacé", () => {
+  for (const cle of ["skools:recue:A", "skools:attente:A", CLES.ouverte]) {
+    assert.deepStrictEqual(demarrageAppareil({ drapeau: false, connecte: false, cles: ["skools:theme", cle] }), { deconnecter: false, effacer: true }, cle);
+  }
+});
+
+test("choix 27 : avec un compte connecté, le cache reste (ouverture hors ligne, US-5)", () => {
+  const cles = ["skools:theme", "skools:recue:A", "skools:attente:A", CLES.ouverte];
+  assert.deepStrictEqual(demarrageAppareil({ drapeau: false, connecte: true, cles }), { deconnecter: false, effacer: false });
+});
+
+test("choix 27 : sans compte ni donnée de Skools, rien n'est effacé (appareil neuf, autre onglet qui se connecte)", () => {
+  for (const cles of [[], ["skools:theme"], ["autre:cle", "firestore_clients_x"]]) {
+    assert.deepStrictEqual(demarrageAppareil({ drapeau: false, connecte: false, cles }), { deconnecter: false, effacer: false }, String(cles));
+  }
+});
+
+test("choix 27 : la marque d'ouverture porte le préfixe effacé à la déconnexion", () => {
+  assert.strictEqual(CLES.ouverte, "skools:ouverte");
+  assert.deepStrictEqual(clesAEffacer([CLES.ouverte]), [CLES.ouverte]);
 });
 
 // Trouvé à la vérification dans le navigateur : au retour du réseau, le refus arrive avant que Firestore se dise en ligne.
