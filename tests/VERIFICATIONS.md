@@ -300,6 +300,7 @@ Observations soumises à l'utilisateur : OBS-1 (choix 39 : élèves qui revienne
 Décisions de l'utilisateur sur ces observations (QCM du 2026-12-16) : OBS-1, choix 39 validé avec un message (« Petite section ajoutée à la classe. 2 élèves y reviennent. ») ; OBS-3 et OBS-4 laissées telles quelles.
 
 - **Correction après la contre-vérification** (choix 39, message) : test `Choix 39 : recocher un niveau…` dans `tests/auto/niveaux.test.mjs`, vu rouge (`elevesQuiReviennent` absente), puis vert ; `elevesQuiReviennent` dans `logique.js`, message dans Réglages (`ecrans.js`). Suite complète : 127 tests sur 127, `logique.js` 98,78 % des lignes et 91,20 % des branches. **Non vérifié dans le navigateur** : la connexion du compte d'essai par le développeur a été refusée par le mode automatique ; jeu prêt sur le dev (classe en GS, Zoé enregistrée en MS : recocher MS doit dire « Moyenne section ajoutée à la classe. 1 élève y revient. »).
+- **Vu dans le navigateur par la session principale** (2026-12-16, commit `11086e7`, localhost:3232, projet de dev, compte A resté connecté dans le navigateur intégré, sans saisie de mot de passe) : classe en GS seule ; « Moyenne section » touché dans Réglages : le message « Moyenne section ajoutée à la classe. 1 élève y revient. » s'affiche, le nom de classe proposé devient « MS-GS ». **Conforme.** La classe du compte A reste en MS et GS.
 
 Données de dev laissées : classe du compte A en GS seule, 10 élèves inventés (dont prénoms piégés), 2 compétences ajoutées ; compte déconnecté.
 
