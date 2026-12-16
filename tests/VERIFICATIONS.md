@@ -266,3 +266,37 @@ Tranche à risque (forme des données en ligne, règles d'accès, écrans d'US d
   - Console : aucune erreur pendant ces essais (seules des erreurs « earlier page load » des essais hors ligne de la tranche 3).
   - Corrigé pendant la vérification : liste vide dessinée sous le bloc « À classer » quand aucun élève n'est classé ; cases cochées du choix 29 peu visibles (fond plein ajouté).
   - **Non vérifié ici** : un fichier de programme absent (« Programme introuvable », DC-51), faute de moyen sans toucher aux fichiers servis. Le panneau du navigateur étant caché, une feuille fermée n'envoie pas son événement « close » (limite déjà vue en tranche 3, ANO-1) : la reprise après fermeture d'une feuille n'est pas vérifiée dans ces conditions.
+- **Relecture du code** (skill `code-review`, niveau high, 2026-12-16, avant le commit `3609741`, sur `ecrans.js`, `donnees.js`, `skools.css`) : 5 points, tous corrigés avant le commit.
+  - Important : à la déconnexion sans rechargement de la page (fin de session), les catalogues, le filtre de niveau et les cases cochées du choix 29 restaient en mémoire ; l'arrêt des écrans les remet à zéro. (« Se déconnecter » recharge la page : ce cas n'était pas touché.)
+  - Aperçu vide pour un élève devenu « à classer » : la fiche (choix du niveau) le remplace.
+  - Bouton « Évaluer la classe » d'une compétence actif sans élève de son niveau : il compte les élèves du niveau (`elevesEcran`).
+  - Bouton « Choisir les compétences » décidé sur le seul niveau filtré : il regarde les compétences programmées de tous les niveaux.
+  - Réglages sans niveaux montrait des boutons de niveau sans l'écran du choix 29 : il renvoie à l'onglet Élèves (texte d'aide vérifié dans le navigateur).
+  - Pas de test automatique pour ces corrections (code du navigateur) : leur preuve est la vérification dans le navigateur.
+- **Relecture de sécurité** (skill `security-review`, 2026-12-16, diff `0e77c06...3609741`) : aucune faille. Relu : règles (`niveaux` liste de 1 à 3 sigles connus sans doublon, `niveau` par `niveauValide`, `hasOnly` étendu, contrôle du propriétaire inchangé) ; chaque nouveau texte affiché passe par `esc()` ou par `textContent` ; niveaux lus en ligne filtrés sur les sigles connus ; aucun nouvel `innerHTML` de donnée brute, ni `eval`.
+
+### Contre-vérification indépendante (agent `testeur`, 2026-12-16, commit `3609741`)
+
+127.0.0.1:3232, projet de dev, compte d'essai A, navigateur intégré. Aucun KO, aucune anomalie.
+
+| N° | Critère | Verdict | Preuve (constat du testeur) |
+|---|---|---|---|
+| 1 | Choix 29 | OK | Écran « Coche le ou les niveaux de ta classe » à la connexion, Valider grisé sans case ; MS et GS validés. |
+| 2 | Choix 37 | OK | En-tête « MS-GS », « PS-MS-GS », « PS-MS », « Grande section » ; nom par défaut en grisé dans Réglages. |
+| 3 | Choix 32 | OK (plusieurs niveaux) ; NV (un seul niveau) | Bloc « À classer » en tête, boutons des seuls niveaux de la classe ; fiche réduite au choix ; absents des compteurs (1/3). Un seul niveau : non joué (cas des deux appareils). |
+| 4 | US-6.1, choix 31 | OK | « 2 élèves sont en PS. Vers quel niveau les passer ? » ; Annuler garde PS ; refus du dernier niveau. |
+| 5 | US-6.2 | OK | Fiches et compteurs sur le niveau de l'élève ; évaluations d'un autre niveau masquées. |
+| 6 | US-6.3, choix 34 | OK | Filtre en haut de Programme et de Mois, absent à un seul niveau ; Évaluer limité au niveau de la compétence. |
+| 7 | US-6.4, choix 35 et 36 | OK | « Changer de niveau (MS aujourd'hui) », confirmation, évaluation de PS revenue ; menu sans ce choix à un seul niveau. |
+| 8 | Choix 33 | OK | Niveau demandé une fois, par défaut celui affiché ; 3 prénoms ajoutés en GS. |
+| 9 | Choix 30 et 38, US-7.4 | OK ; NV (identifiant) | Compétence ajoutée présente dans son seul niveau, revenue après décoche et recoche. Préfixe de l'identifiant non regardé par le testeur (vu par le développeur : `ms-perso-…`). |
+| 10 | US-9.1 | OK (aperçu) ; NV (impression) | Fiche de Zoé (PS) en PS pendant que Programme affiche la GS. |
+| 11 | Choix 39 (à valider) | OK | PS recochée : les élèves enregistrés en PS y reviennent sans confirmation, avec leur évaluation. |
+| 12 | Non-régression | OK ; NV en partie | US-3.3 (40 caractères, 41 refusés, émojis), textes piégés en texte brut, US-4.1 (rechargement), déconnexion (cache Firestore effacé) : OK. US-4.2, US-4.3, US-5.3 et la déconnexion avec modifications en attente : non joués (pas de second appareil ni de coupure réseau). |
+| 13 | Console | OK | Aucune erreur. |
+
+Observations soumises à l'utilisateur : OBS-1 (choix 39 : élèves qui reviennent sans le dire ; un élève passé d'office par le choix 31 ne revient pas, lui), OBS-2 (barre d'onglets visible sur l'écran du choix 29 : voulu, Réglages reste ouvert, DC-52), OBS-3 (élève « à classer » sans ligne cliquable ; sa fiche s'atteint par les flèches et compte dans « 2/5 »), OBS-4 (feuilles superposées : menu puis confirmation), OBS-5 (filtre recalé après le retrait d'un niveau : voulu quand le niveau affiché n'est plus dans la classe).
+
+Données de dev laissées : classe du compte A en GS seule, 10 élèves inventés (dont prénoms piégés), 2 compétences ajoutées ; compte déconnecté.
+
+- **Non vérifié dans la tranche** : élève sans niveau dans une classe à un seul niveau ; fichier de programme absent (DC-51) ; impression réelle ; US-4.2, US-4.3 et US-5.3 rejouées (deux appareils, réseau coupé) ; vrai appareil. Pas de test automatique pour `ecrans.js` et `donnees.js` (code du navigateur).
