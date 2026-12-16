@@ -14,4 +14,4 @@ Environ 10 minutes. Gratuit, sans carte bancaire. Les noms de menus peuvent vari
 6. **Configuration web** : roue dentée > Paramètres du projet > Général > « Vos applications » > icône Web `</>`.
    Surnom `skools-dev-web`, ne coche pas Firebase Hosting, enregistre.
    Copie le bloc `firebaseConfig` (apiKey, authDomain, projectId…) et colle-le à Claude. Il n'est pas secret : il ira dans le code public, la sécurité vient des règles d'accès.
-7. **Outil Firebase** : dans un terminal PowerShell, tape `firebase login`. Le navigateur s'ouvre : connecte-toi avec le même compte Google et accepte. Tu peux refuser l'envoi de statistiques d'usage.
+7. **Outil Firebase** : dans un terminal PowerShell, tape `firebase.cmd login` (avec `.cmd` : PowerShell bloque la forme courte sur ce PC). Le navigateur s'ouvre : connecte-toi avec le même compte Google et accepte. Tu peux refuser l'envoi de statistiques d'usage.
