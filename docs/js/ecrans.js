@@ -8,6 +8,8 @@ import {
   CLES, peutOuvrir, doitMarquer, liaison, etatSauvegarde, texteAvantClasse, lireReport, compterAttente, envoiRetarde,
   suiteRefus, messageEcriture, texteDeconnexion, existeAvecReessais, creerGuichet,
   NIVEAUX_CLASSE, nomClasseParDefaut, elevesDuNiveau, appliquerNiveaux, elevesQuiReviennent, classerEleve, decocherNiveau, deplacerEtDecocher, prefixePerso,
+  sauvegardeDepuisEtat, lireSauvegarde, nomSauvegarde, compterEvaluations, importer, supprimerCompte, verifierTailleFichier, octets, borne,
+  messageErreur,
 } from "./logique.js";
 
 /* =====================================================================
@@ -839,9 +841,24 @@ function vueReglages() {
       <div class="segments" role="group" aria-label="Thème">${themes.map(([t, l]) => `<button data-action="theme" data-theme="${t}" aria-pressed="${(prefs.theme || "auto") === t}">${l}</button>`).join("")}</div>
     </section>
     <section class="bloc">
+      <h2>Sauvegarde</h2>
+      <p>Un fichier avec toute ta classe : élèves, évaluations, niveaux et réglages du programme. Tu peux le réimporter plus tard, sur ce compte ou un autre.</p>
+      <div class="pile">
+        <button class="bouton secondaire large" data-action="telecharger-donnees">Télécharger mes données</button>
+        <button class="bouton secondaire large" data-action="importer-sauvegarde">Importer une sauvegarde</button>
+      </div>
+      <input type="file" id="fichier-sauvegarde" accept=".json,application/json" hidden>
+    </section>
+    <section class="bloc">
       <h2>Compte</h2>
       <p>Connectée : ${esc(mailConnecte)}</p>
-      <div class="pile"><button class="bouton secondaire large" data-action="deconnexion">Se déconnecter</button></div>
+      ${compte ? (compte.verifie() ? `<p>Mail vérifié</p>`
+        : `<p>Mail pas encore vérifié</p><div class="pile"><button class="bouton secondaire large" data-action="renvoyer-mail">Renvoyer le mail</button></div>`) : ""}
+      <div class="pile">
+        <a class="bouton secondaire large" href="donnees.html">Tes données : ce que Skools garde</a>
+        <button class="bouton secondaire large" data-action="deconnexion">Se déconnecter</button>
+        <button class="bouton danger large" data-action="supprimer-compte">Supprimer mon compte</button>
+      </div>
     </section>
     <p class="version">Skools, version 1</p>
   </div>`;
@@ -1492,6 +1509,7 @@ function allerOnglet(id) {
   ui.onglet = id;
   historique.ecrire("pushState", "liste");
   rendre();
+  if (id === "reglages") rafraichirCompte();
 }
 function ouvrirEvaluation(compId) {
   const liste = ui.onglet === "mois" ? CAT.liste.filter(c => programmeeEn(c.id, ui.mois)).map(c => c.id) : null;
@@ -1550,7 +1568,7 @@ const ACTIONS = {
   "fiche-tout-voir": () => { ui.ficheNonEvaluees = false; rendre(); },
   "ajouter-eleves": () => ouvrirAjoutEleves(),
   "ajout-valider": () => {
-    const { prenoms, erreur } = verifierPrenoms($("#ajout-prenoms").value);
+    const { prenoms, erreur } = verifierPrenoms($("#ajout-prenoms").value, state.eleves.length); // choix 49
     if (erreur) { $("#ajout-erreur").textContent = erreur; return; }
     if (!prenoms.length) return;
     // Choix 33 : le niveau choisi dans la feuille, ou le seul niveau de la classe ; il s'écrit avec l'élève (DC-48).
@@ -1775,6 +1793,15 @@ const ACTIONS = {
   "telecharger-profil": el => telechargerProfil(el.dataset.id),
   "theme": el => { prefs.theme = el.dataset.theme; sauverPrefs(); appliquerTheme(); rendre(); },
   "deconnexion": () => deconnexionDemandee(),
+  "telecharger-donnees": () => telechargerDonnees(),
+  "importer-sauvegarde": () => { const i = $("#fichier-sauvegarde"); if (i) { i.value = ""; i.click(); } },
+  "renvoyer-mail": async el => {
+    if (!compte) return;
+    el.disabled = true;
+    try { await compte.renvoyer(); toast("Mail envoyé."); } catch (e) { toast(messageErreur(e?.code)); } finally { el.disabled = false; }
+  },
+  "supprimer-compte": () => ouvrirSuppression(),
+  "suppression-valider": () => lancerSuppression(),
   "recharger": () => location.reload(),
   "fermer-feuille": () => fermerFeuille(),
 };
@@ -1836,6 +1863,8 @@ function installerEcouteurs() {
       $("#perso-sous-domaine").innerHTML = optionsSousDomaines(t.value, null);
     } else if (t.id === "reglage-nom" || t.id === "reglage-annee") {
       enregistrer(); // une écriture quand le champ est quitté, pas une par lettre (EG-6)
+    } else if (t.id === "fichier-sauvegarde") {
+      choisirFichier(t);
     }
   });
   document.addEventListener("input", e => {
@@ -1854,6 +1883,9 @@ function installerEcouteurs() {
       state.classe.annee = t.value.slice(0, 20); rendreEntete();
     } else if (t.id === "ajout-prenoms") {
       majBoutonAjout();
+    } else if (t.id === "suppr-mdp") {
+      const b = $("#suppr-bouton");
+      if (b && !b.dataset.enCours) b.disabled = !t.value;
     } else if (t.id === "perso-libelle") {
       $("#perso-erreur").textContent = "";
     }
@@ -1861,6 +1893,7 @@ function installerEcouteurs() {
   document.addEventListener("keydown", e => {
     if (e.key !== "Enter") return;
     if (e.target.id === "renommer-prenom") { e.preventDefault(); const b = $('[data-action="renommer-valider"]'); if (b) b.click(); }
+    else if (e.target.id === "suppr-mdp") { e.preventDefault(); const b = $("#suppr-bouton"); if (b && !b.disabled) b.click(); }
     else if (e.target.id === "recherche-programme" || e.target.id === "recherche-choix") { e.preventDefault(); e.target.blur(); }
   });
   const f = $("#feuille");
@@ -1932,6 +1965,7 @@ async function chargerProgramme() {
 
 let donnees = null;          // abonnements et écritures (donnees.js), le temps d'une connexion
 let mailConnecte = "";
+let compte = null;           // tranche 6 : mail vérifié, réauthentification, suppression (app.js)
 let quandDeconnexion = null;
 let genEcrans = 0;           // change à chaque arrêt : un résultat d'une session d'écrans passée est ignoré (RD-5)
 let docClasse = null, docsEleves = [];
@@ -2124,12 +2158,97 @@ function rendreBandeaux() {
   if (zone.dataset.html !== html) { zone.innerHTML = html; zone.dataset.html = html; }
 }
 
+/* ---------- Tranche 6 : sauvegarde, import, suppression du compte (DC-60 à DC-65) ---------- */
+// La classe telle que l'appareil l'a reçue, même si l'écran attend la fermeture d'une feuille (DC-24).
+const etatActuel = () => (ui.pret ? etatDepuisDocs(docClasse, docsEleves) : state);
+const elevesAppareil = () => docsEleves.map(e => ({ id: e.id, taille: octets({ prenom: e.prenom, evals: e.evals || {} }) }));
+const copierClasse = () => telecharger(JSON.stringify(sauvegardeDepuisEtat(etatActuel(), new Date())), nomSauvegarde(new Date()));
+// Choix 45 : hors ligne, le fichier part avec ce que l'appareil a reçu ; la fenêtre le dit.
+async function telechargerDonnees() {
+  if (!ui.pret) return;
+  if (etatLiaison() !== "en-ligne" && !(await confirmer({ titre: "Télécharger tes données ?",
+    texte: "Tu es hors ligne : les changements faits sur un autre appareil depuis ta dernière connexion peuvent manquer.", ok: "Télécharger" }))) return;
+  const ok = copierClasse();
+  if (!$("#feuille").open) toast(ok ? "Sauvegarde téléchargée." : "Le téléchargement n'a pas pu se faire.");
+}
+// DC-60 : taille contrôlée avant de lire le fichier ; rien n'est écrit tant qu'il n'est pas lu en entier.
+async function choisirFichier(input) {
+  const f = input.files && input.files[0];
+  if (!f || !donnees) return;
+  const g = genEcrans;
+  const trop = verifierTailleFichier(f.size);
+  let lu = trop ? { erreur: trop } : null;
+  if (!lu) { try { lu = lireSauvegarde(await f.text()); } catch { lu = { erreur: "Ce fichier n'a pas pu être lu." }; } }
+  input.value = "";
+  if (g !== genEcrans) return;
+  if (lu.erreur) {
+    ouvrirFeuille(`${teteFeuille("Importer une sauvegarde")}<p class="avertissement" role="alert">${esc(lu.erreur)}</p>
+      <button class="bouton large" data-action="fermer-feuille">Fermer</button>`);
+    return;
+  }
+  const n = etatActuel().eleves.length, m = lu.etat.eleves.length;
+  const oui = await confirmer({ titre: "Remplacer ta classe ?", danger: true, ok: "Remplacer",
+    texte: `Ta classe actuelle sera supprimée en premier : ${pluriel(n, "élève", "élèves")}, avec leurs évaluations. Le fichier en apporte ${m}. Une copie de ta classe actuelle sera téléchargée avant.` });
+  if (oui && g === genEcrans) lancerImport(lu.etat);
+}
+// DC-61 : la feuille reste ouverte pendant l'import ; l'écran montre la classe importée à sa fermeture.
+async function lancerImport(etat) {
+  const d = donnees, g = genEcrans;
+  ouvrirFeuille(`${teteFeuille("Import de la sauvegarde")}<p id="import-message" role="status">Import en cours… Garde l'appli ouverte.</p>
+    <button class="bouton large" data-action="fermer-feuille">Fermer</button>`);
+  const r = await importer(etat, {
+    copier: copierClasse, attendreEnvois: () => d.attendreEnvois(), lireServeur: () => d.lireServeur(), elevesAppareil,
+    envoyer: ops => d.envoyerLot(ops), nouvelId: () => nouvelId("e_"), borne,
+  });
+  if (g !== genEcrans) return;
+  const msg = $("#import-message");
+  if (msg && $("#feuille").open) msg.textContent = r.message;
+  else toast(r.message);
+}
+function ouvrirSuppression() {
+  const e = etatActuel();
+  ouvrirFeuille(`${teteFeuille("Supprimer mon compte")}
+    <p>Tout sera supprimé : ton compte (mail et mot de passe) et ta classe, ${pluriel(e.eleves.length, "élève", "élèves")} et ${pluriel(compterEvaluations(e), "évaluation", "évaluations")}, sur tous tes appareils. Personne ne pourra les retrouver.</p>
+    <p>Ferme Skools sur tes autres appareils avant (voir <a href="donnees.html">Tes données</a>).</p>
+    <button class="bouton secondaire large" data-action="telecharger-donnees">Télécharger mes données d'abord</button>
+    <label class="champ-label" for="suppr-mdp">Ton mot de passe</label>
+    <input id="suppr-mdp" class="champ" type="password" autocomplete="current-password">
+    <p id="suppr-message" class="avertissement" role="alert"></p>
+    <button class="bouton danger-plein large" id="suppr-bouton" data-action="suppression-valider" disabled>Supprimer définitivement</button>`);
+}
+// DC-62 : la séquence de logique.js, avec les étapes de l'appli ; au bout, la page se recharge sur l'écran de connexion.
+async function lancerSuppression() {
+  if (!donnees || !compte) return;
+  const d = donnees, c = compte, uid = d.uid, g = genEcrans;
+  const b = $("#suppr-bouton"), m = $("#suppr-message"), champ = $("#suppr-mdp");
+  if (!b || !champ || !champ.value) return;
+  b.disabled = true; b.dataset.enCours = "1"; b.textContent = "Suppression en cours…"; m.textContent = "";
+  const r = await supprimerCompte({
+    reauthentifier: () => c.reauthentifier(champ.value), attendreEnvois: () => d.attendreEnvois(), lireServeur: () => d.lireServeur(),
+    elevesAppareil, envoyer: ops => d.envoyerLot(ops),
+    retirerMarque: () => { try { localStorage.removeItem(CLES.recue(uid)); } catch { /* stockage refusé */ } },
+    supprimerUtilisateur: () => c.supprimerUtilisateur(),
+    effacerAppareil: () => c.effacer("Ton compte et toutes ses données sont supprimés."), borne,
+  });
+  if (r.ok || g !== genEcrans) return;
+  delete b.dataset.enCours; b.textContent = "Supprimer définitivement"; b.disabled = !champ.value; m.textContent = r.message;
+}
+// DC-65 : emailVerified n'est à jour qu'après reload ; Réglages se redessine si rien n'est en cours de saisie.
+function rafraichirCompte() {
+  if (!compte) return;
+  const g = genEcrans;
+  compte.rafraichir().then(change => {
+    if (change && g === genEcrans && ui.onglet === "reglages" && !ui.sous.reglages && !differer()) rendre();
+  }, () => {});
+}
+
 /* ---------- Entrée et sortie, appelées par app.js ---------- */
 // marque : la classe a déjà été reçue sur cet appareil ; classeAssuree : création de la classe en cours (DC-36), ou null.
-export async function demarrerEcrans({ donnees: d, mail, surDeconnexion, marque: dejaRecue = false, classeAssuree = null }) {
+export async function demarrerEcrans({ donnees: d, mail, surDeconnexion, marque: dejaRecue = false, classeAssuree = null, compte: c = null }) {
   arreterEcrans();
   const g = genEcrans;
   donnees = d;
+  compte = c;
   mailConnecte = String(mail ?? "");
   quandDeconnexion = surDeconnexion || null;
   marque = !!dejaRecue;
@@ -2144,6 +2263,7 @@ export async function demarrerEcrans({ donnees: d, mail, surDeconnexion, marque:
   historique.ecrire("replaceState", "liste");
   rendreOnglets();
   rendre();
+  if (ui.onglet === "reglages") rafraichirCompte();
   // DC-36 (RD-7) : programme, abonnements et création de la classe partent ensemble.
   if (classeAssuree) classeAssuree.then((ok) => { if (g !== genEcrans) return; assurer = ok ? "reussie" : "echouee"; appliquerDocs(); });
   // DC-37 : le report des sessions passées tombe à 0 quand tout ce qui attendait à l'ouverture est arrivé au serveur.
@@ -2160,6 +2280,7 @@ export function arreterEcrans() {
   genEcrans++;
   if (donnees) donnees.arreter();
   donnees = null;
+  compte = null;
   clearTimeout(minuteurAttente);
   clearInterval(minuteurLiaison);
   enAttente = false; enVol = 0; erreurEcriture = ""; erreurLecture = "";

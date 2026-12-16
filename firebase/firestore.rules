@@ -68,8 +68,11 @@ service cloud.firestore {
       // Un document par élève.
       match /eleves/{eleveId} {
         allow get, list, delete: if estProprietaire(uid);
+        // Choix 46 (tranche 6) : pas d'élève sans classe. Après « Supprimer mon compte », un jeton encore valide
+        // (une heure au plus, DC-63) ne peut plus recréer de prénom.
         allow create: if estProprietaire(uid) && eleveValide()
-          && request.resource.data.creeLe == request.time;
+          && request.resource.data.creeLe == request.time
+          && exists(/databases/$(database)/documents/instits/$(uid));
         allow update: if estProprietaire(uid) && eleveValide()
           && request.resource.data.creeLe == resource.data.creeLe;
       }

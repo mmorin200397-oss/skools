@@ -6,6 +6,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert";
 import { randomBytes } from "node:crypto";
 import { CONFIG_DEV } from "../../docs/js/config.js";
+import { lireSauvegarde, planImport, supprimerCompte, classeEnLigne, octets as octetsJson } from "../../docs/js/logique.js";
 
 const PROJET_DE_DEV = "skools-dev-bf09c";
 // Garde : ce test crée et supprime des comptes et des documents. Jamais ailleurs que sur le projet de dev.
@@ -463,4 +464,127 @@ test("DC-12 : A supprime sa classe", async () => {
   assert.strictEqual((await creer(`instits/${c.uid}`, {}, c.jeton)).statut, 200);
   assert.strictEqual((await supprimer(`instits/${c.uid}`, c.jeton)).statut, 200);
   assert.strictEqual((await lire(`instits/${c.uid}`, c.jeton)).statut, 404);
+});
+
+// ---------- Tranche 6 : choix 46, import (EG-10), suppression du compte (US-8.2), mot de passe (US-1.4) ----------
+// Écritures de logique.js (planImport, supprimerCompte) → écritures REST, comme les traduit donnees.js avec writeBatch.
+function opEnRest(op, uid) {
+  const classe = `instits/${uid}`;
+  if (op.doc === "classe" && op.supprimer) return { delete: nomComplet(classe) };
+  if (op.doc === "classe") {
+    const r = op.remplacer;
+    const champs = Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null).map(([k, v]) => [k, enRest(v)]));
+    return { update: { name: nomComplet(classe), fields: champs }, updateMask: { fieldPaths: Object.keys(r) }, currentDocument: { exists: true } };
+  }
+  const chemin = `${classe}/eleves/${op.id}`;
+  if (op.supprimer) return { delete: nomComplet(chemin) };
+  return {
+    update: { name: nomComplet(chemin), fields: Object.fromEntries(Object.entries(op.creer).map(([k, v]) => [k, enRest(v)])) },
+    currentDocument: { exists: false }, updateTransforms: [{ fieldPath: "creeLe", setToServerValue: "REQUEST_TIME" }],
+  };
+}
+const envoyerLot = (ops, compte) => appel(`${BASE}:commit`, { methode: "POST", jeton: compte.jeton, corps: { writes: ops.map((o) => opEnRest(o, compte.uid)) } });
+async function idsEleves(compte) {
+  const rep = await lire(`instits/${compte.uid}/eleves?pageSize=300&mask.fieldPaths=prenom`, compte.jeton);
+  assert.strictEqual(rep.statut, 200);
+  return (rep.json.documents ?? []).map((d) => d.name.split("/").pop());
+}
+const historique = Array.from({ length: 10 }, (_, i) => ({ n: "quelques-erreurs", d: `2026-11-${String(i + 10).padStart(2, "0")}` }));
+const evalsDe = (n, longueurCle, h) => Object.fromEntries(Array.from({ length: n }, (_, i) =>
+  [`gs-langage-${String(i + 1).padStart(4, "0")}`.padEnd(longueurCle, "x"), { n: "quelques-erreurs", d: "2026-12-16", h }]));
+const fichierDe = (eleves, classe = {}) => JSON.stringify({ format: "skools-sauvegarde", version: 1, exporteLe: "2026-12-16T09:00:00.000Z",
+  classe: { classe: { nom: "Les Hiboux", annee: "2026-2027" }, niveaux: ["GS"], planning: {}, persos: {}, modifs: {}, masquees: [], ...classe }, eleves });
+let importe; // compte de l'essai d'import, repris par l'essai de suppression
+
+test("Choix 46 : la base refuse de créer un élève tant que la classe n'existe pas, l'accepte ensuite", async () => {
+  const E = await inscrire("e");
+  assert.strictEqual((await creer(`instits/${E.uid}/eleves/sans-classe-${unique}`, { prenom: texte("Léo") }, E.jeton)).statut, 403);
+  assert.strictEqual((await creer(`instits/${E.uid}`, {}, E.jeton)).statut, 200);
+  assert.strictEqual((await creer(`instits/${E.uid}/eleves/avec-classe-${unique}`, { prenom: texte("Léo") }, E.jeton)).statut, 200);
+});
+
+test("EG-10 et EG-1 : import de 32 élèves au volume d'EG-1 par les lots de planImport ; classe relue identique au fichier", async () => {
+  importe = await inscrire("import");
+  assert.strictEqual((await creer(`instits/${importe.uid}`, {}, importe.jeton)).statut, 200);
+  for (const p of ["Ancien1", "Ancien2"]) assert.strictEqual((await creer(`instits/${importe.uid}/eleves/${p}`, { prenom: texte(p) }, importe.jeton)).statut, 200);
+  const evals = evalsDe(320, 15, historique);
+  const { etat, erreur } = lireSauvegarde(fichierDe(Array.from({ length: 32 }, (_, i) => ({ prenom: `Élève ${i + 1}`, niveau: "GS", evals }))));
+  assert.strictEqual(erreur, undefined);
+  let n = 0;
+  const plan = planImport((await idsEleves(importe)).map((id) => ({ id })), etat, () => `imp-${++n}-${unique}`);
+  for (const lot of [...plan.phase1, ...plan.phase2]) {
+    const rep = await envoyerLot(lot, importe);
+    assert.strictEqual(rep.statut, 200, `lot de ${lot.length} écritures : ${JSON.stringify(rep.json).slice(0, 200)}`);
+  }
+  console.log(`EG-10 : import de 32 élèves EG-1 en ${plan.phase1.length} + ${plan.phase2.length} lots`);
+  const ids = await idsEleves(importe);
+  assert.strictEqual(ids.length, 32, "les anciens élèves sont partis, les 32 du fichier sont là");
+  const un = await champsLus(`instits/${importe.uid}/eleves/${ids[0]}`, importe.jeton);
+  assert.strictEqual(Object.keys(un.evals.mapValue.fields).length, 320);
+  assert.strictEqual(un.niveau.stringValue, "GS");
+  const classe = await champsLus(`instits/${importe.uid}`, importe.jeton);
+  assert.deepStrictEqual(classe.niveaux.arrayValue.values.map((v) => v.stringValue), ["GS"]);
+  assert.strictEqual(classe.classe.mapValue.fields.nom.stringValue, "Les Hiboux");
+});
+
+test("DC-60 : les bornes de l'import sont acceptées par la base (élève maximal seul, classe juste sous 1 000 000 octets)", async () => {
+  assert.ok(importe, "l'essai d'import n'a pas tourné");
+  const max = lireSauvegarde(fichierDe([{ prenom: "x".repeat(40), niveau: "GS", evals: evalsDe(1000, 100, historique) }])).etat;
+  const lotMax = planImport([], max, () => `max-${unique}`).phase2;
+  assert.strictEqual(lotMax.length, 1);
+  assert.strictEqual((await envoyerLot(lotMax[0], importe)).statut, 200, "élève maximal");
+  const modifs = (k) => Object.fromEntries(Array.from({ length: k }, (_, i) => [`gs-x-${String(i).padStart(4, "0")}`, { libelle: "l".repeat(400), exemple: "e".repeat(1500) }]));
+  // La plus grosse classe que lireSauvegarde accepte encore (sous 1 000 000 octets).
+  const lue = (k) => lireSauvegarde(fichierDe([], { modifs: modifs(k) })).etat;
+  let k = 470;
+  while (lue(k + 1)) k++;
+  const etat = lue(k);
+  console.log(`DC-60 : classe de ${octetsJson(classeEnLigne(etat))} octets (${k} textes)`);
+  const lotClasse = planImport([], etat, () => "x").phase1.at(-1);
+  const rep = await envoyerLot(lotClasse, importe);
+  assert.strictEqual(rep.statut, 200, JSON.stringify(rep.json).slice(0, 200));
+});
+
+test("US-8.2 : la suite de supprimerCompte, par REST, ne laisse aucun document ; l'ancien jeton ne crée plus rien ; la connexion échoue", async () => {
+  assert.ok(importe, "l'essai d'import n'a pas tourné");
+  const compte = importe;
+  const r = await supprimerCompte({
+    reauthentifier: async () => { assert.strictEqual((await auth("signInWithPassword", { email: compte.mail, password: compte.mdp, returnSecureToken: true })).statut, 200); },
+    attendreEnvois: async () => {},
+    lireServeur: async () => ({ classeExiste: (await lire(`instits/${compte.uid}`, compte.jeton)).statut === 200, eleves: (await idsEleves(compte)).map((id) => ({ id })) }),
+    elevesAppareil: () => [],
+    envoyer: async (ops) => { const rep = await envoyerLot(ops, compte); if (rep.statut !== 200) throw new Error(JSON.stringify(rep.json)); },
+    retirerMarque: () => {},
+    supprimerUtilisateur: async () => { assert.strictEqual((await auth("delete", { idToken: compte.jeton })).statut, 200); },
+    effacerAppareil: () => {},
+    borne: (p) => p,
+  });
+  assert.deepStrictEqual(r, { ok: true });
+  comptes.splice(comptes.indexOf(compte), 1); // déjà supprimé
+  // DC-63 : lu avec l'ancien jeton, avant tout autre appel.
+  assert.deepStrictEqual(await idsEleves(compte), [], "plus aucun élève");
+  assert.strictEqual((await lire(`instits/${compte.uid}`, compte.jeton)).statut, 404, "plus de classe");
+  assert.strictEqual((await creer(`instits/${compte.uid}/eleves/apres-${unique}`, { prenom: texte("Léo") }, compte.jeton)).statut, 403, "choix 46");
+  const connexion = await auth("signInWithPassword", { email: compte.mail, password: compte.mdp, returnSecureToken: true });
+  assert.strictEqual(connexion.statut, 400, "connexion refusée");
+});
+
+test("US-1.4 : après un nouveau mot de passe, la connexion marche avec lui, la classe est retrouvée, l'ancien est refusé", async () => {
+  const G = await inscrire("g");
+  assert.strictEqual((await creer(`instits/${G.uid}`, {}, G.jeton)).statut, 200);
+  const nouveau = motDePasse();
+  const change = await auth("update", { idToken: G.jeton, password: nouveau, returnSecureToken: true });
+  assert.strictEqual(change.statut, 200, erreurAuth(change));
+  const ancien = G.mdp;
+  G.mdp = nouveau;
+  G.jeton = change.json.idToken;
+  const connexion = await auth("signInWithPassword", { email: G.mail, password: nouveau, returnSecureToken: true });
+  assert.strictEqual(connexion.statut, 200);
+  assert.strictEqual((await lire(`instits/${G.uid}`, connexion.json.idToken)).statut, 200, "classe retrouvée");
+  assert.strictEqual((await auth("signInWithPassword", { email: G.mail, password: ancien, returnSecureToken: true })).statut, 400);
+});
+
+test("US-1.4 et choix 44 : mot de passe oublié pour un mail inconnu : réponse sans erreur (rien ne dit que le compte n'existe pas)", async () => {
+  const rep = await auth("sendOobCode", { requestType: "PASSWORD_RESET", email: `skools-test-inconnu-${unique}@example.com` });
+  assert.strictEqual(rep.statut, 200, erreurAuth(rep));
 });

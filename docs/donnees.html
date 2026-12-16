@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tes données – Skools</title>
+<meta name="description" content="Ce que Skools garde, où, qui peut y accéder, et comment tout supprimer.">
+<link rel="stylesheet" href="css/skools.css">
+<style>
+/* Page fixe, sans script ni donnée (DC-66, tranche 6). */
+.donnees { height: 100%; overflow-y: auto; }
+.donnees .page { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; line-height: 1.5; }
+.donnees h1 { font-size: 1.8rem; margin: .5rem 0 1rem; }
+.donnees h1::after { content: ""; display: block; width: 3rem; height: 3px; background: var(--marge); margin-top: .35rem; border-radius: 2px; }
+.donnees h2 { font-size: 1.2rem; margin: 1.6rem 0 .4rem; }
+.donnees p, .donnees li { margin: .4rem 0; }
+.donnees ul { padding-left: 1.3rem; }
+.donnees .retour { display: inline-flex; align-items: center; min-height: 48px; padding: 0 1rem; border: 2px solid var(--encre); border-radius: 10px; color: var(--encre); font-weight: 700; text-decoration: none; }
+.donnees .retour:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main class="donnees">
+<div class="page">
+<p><a class="retour" href="./">Retour à Skools</a></p>
+<h1>Tes données</h1>
+<p>Cette page dit ce que Skools garde, où, qui peut y accéder, et comment tout supprimer.</p>
+
+<h2>Ce qui est gardé, et où</h2>
+<ul>
+  <li><strong>Ton compte</strong> : ton adresse mail et ton mot de passe, chiffré. Ils sont gérés par Firebase Authentication, un service de Google qui fonctionne aux États-Unis.</li>
+  <li><strong>Ta classe</strong> : les prénoms de tes élèves, leurs niveaux, leurs évaluations, et les réglages de ta classe (nom, année, mois du programme, textes changés, compétences ajoutées ou masquées). Ils sont rangés dans la base Firestore de Google, à Paris.</li>
+</ul>
+<p>Seuls les prénoms identifient un élève : Skools ne demande ni nom de famille, ni date de naissance, ni photo.</p>
+
+<h2>Qui peut y accéder</h2>
+<ul>
+  <li><strong>Toi seule</strong>, depuis l'appli, avec ton mail et ton mot de passe.</li>
+  <li><strong>Les autres instits</strong> : jamais. Chaque compte ne voit que sa propre classe ; la base refuse tout le reste.</li>
+  <li><strong>L'administrateur de Skools</strong> peut techniquement lire les données par la console Firebase : elles ne sont pas chiffrées de bout en bout.</li>
+  <li><strong>Google</strong> héberge les serveurs.</li>
+</ul>
+
+<h2>La copie sur ton appareil</h2>
+<p>Pour marcher hors ligne, Skools garde une copie de ta classe dans le navigateur de chaque appareil où tu te connectes. Cette copie est effacée quand tu touches « Se déconnecter », et aussi quand ta session se coupe (par exemple après un changement de mot de passe sur un autre appareil).</p>
+<p>Le navigateur peut aussi effacer cette copie de lui-même, s'il manque de place. Ce qui était déjà en ligne ne se perd pas ; seules les modifications pas encore envoyées peuvent se perdre. Le cas est rare.</p>
+
+<h2>Télécharger et réimporter ta classe</h2>
+<p>Dans Réglages, « Télécharger mes données » enregistre un fichier avec toute ta classe. « Importer une sauvegarde » remplace ta classe par celle d'un fichier ; avant, Skools télécharge une copie de ta classe actuelle.</p>
+<p>Ces fichiers contiennent les prénoms et les évaluations de tes élèves. Ils restent dans les téléchargements de ton appareil : range-les ou efface-les toi-même.</p>
+
+<h2>Tout supprimer</h2>
+<p>Dans Réglages, « Supprimer mon compte » supprime ton compte et toute ta classe, sur tous tes appareils, après avoir retapé ton mot de passe. Personne ne pourra les retrouver.</p>
+<p>Ferme Skools sur tes autres appareils avant. Une limite : pendant une heure au plus, un appareil resté ouvert peut encore recréer une classe vide sous ton compte supprimé. Skools l'empêche d'y remettre des prénoms, sauf cas très rare ; l'administrateur peut effacer ces restes.</p>
+
+<p><a class="retour" href="./">Retour à Skools</a></p>
+</div>
+</main>
+</body>
+</html>

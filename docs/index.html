@@ -31,6 +31,12 @@
 .t1 .message { margin: 1rem 0 0; padding: .7rem .9rem; border-radius: 10px; background: var(--erreur-fond); color: var(--erreur); font-weight: 600; }
 .t1 .message:empty { display: none; }
 .t1 .attente { color: var(--encre-douce); }
+/* Tranche 6 : mot de passe oublié (lien-bouton), message d'information (pas le rouge des erreurs), lien « Tes données ». */
+.t1 button.lien { background: transparent; border-color: transparent; color: var(--encre); text-decoration: underline; width: 100%; margin-top: .5rem; font-weight: 600; }
+.t1 .info { margin: 1rem 0 0; padding: .7rem .9rem; border-radius: 10px; background: var(--papier); border: 2px solid var(--reglure); font-weight: 600; }
+.t1 .info:empty { display: none; }
+.t1 .pied { margin: 1.2rem 0 0; text-align: center; }
+.t1 .pied a { display: inline-block; min-height: 44px; line-height: 44px; padding: 0 .5rem; color: var(--encre); font-weight: 600; }
 </style>
 <script type="module" src="js/app.js"></script>
 </head>
@@ -54,9 +60,12 @@
         <input id="mdp" name="mdp" type="password" autocomplete="current-password" required>
         <p class="aide" id="aide-mdp" hidden>8 caractères au moins.</p>
         <button type="submit" class="principal" id="bouton-compte">Se connecter</button>
+        <button type="button" class="lien" id="oubli">Mot de passe oublié ?</button>
         <p class="message" id="message-compte" role="alert"></p>
+        <p class="info" id="info-compte" role="status"></p>
       </form>
     </div>
+    <p class="pied"><a href="donnees.html">Tes données : ce que Skools garde</a></p>
   </div>
 </section>
 

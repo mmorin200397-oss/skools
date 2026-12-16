@@ -41,6 +41,8 @@ export function verifierPrenom(saisie) {
   const prenom = String(saisie ?? "").trim();
   if (!prenom) return { prenom, erreur: "Indique le prénom de l'élève." };
   if (longueur(prenom) > PRENOM_MAX) return { prenom, erreur: `${PRENOM_MAX} caractères au plus.` };
+  // DC-60 : la base retire ces caractères avant de compter (mesuré le 2026-12-16) ; un prénom n'en a jamais.
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(prenom)) return { prenom, erreur: "Le prénom contient un caractère invisible." };
   return { prenom, erreur: null };
 }
 
@@ -316,7 +318,8 @@ export function nouvelleEvaluation(prec, n, jour) {
 }
 
 // Liste collée (une ligne par prénom, ou séparée par virgules sur une seule ligne), chaque prénom contrôlé comme en tranche 1.
-export function verifierPrenoms(texte) {
+// Choix 49 : dejaLa = élèves déjà dans la classe ; la classe en a 50 au plus.
+export function verifierPrenoms(texte, dejaLa = 0) {
   const t = String(texte ?? "");
   let lignes = t.split(/\r?\n/);
   if (lignes.filter(l => l.trim()).length === 1 && /[,;]/.test(t)) lignes = t.split(/[,;]/);
@@ -324,6 +327,12 @@ export function verifierPrenoms(texte) {
   for (const p of prenoms) {
     const { erreur } = verifierPrenom(p);
     if (erreur) return { prenoms: [], erreur: `« ${p} » : ${erreur}` };
+  }
+  if (prenoms.length && dejaLa + prenoms.length > ELEVES_MAX) {
+    const reste = ELEVES_MAX - dejaLa;
+    return { prenoms: [], erreur: reste > 0
+      ? `Ta classe a déjà ${dejaLa} élèves : tu peux en ajouter encore ${reste}, ${ELEVES_MAX} au plus.`
+      : `Ta classe a déjà ${dejaLa} élèves : c'est le maximum.` };
   }
   return { prenoms, erreur: null };
 }
@@ -488,4 +497,194 @@ export function creerGuichet() {
       return repondre;
     },
   };
+}
+
+/* ---------- Tranche 6 : sauvegarde, import, suppression du compte, mot de passe (DC-60 à DC-64) ---------- */
+export const ELEVES_MAX = 50; // choix 49
+const TAILLE_FICHIER_MAX = 10 * 1024 * 1024;
+const CLASSE_OCTETS_MAX = 1000000; // la base refuse un document de plus de 1 Mio (mesuré : 915 Ko acceptés)
+const LOT_OCTETS = 400000; // mesuré : 8 élèves de 156 Ko passent en un envoi, 16 non (« Transaction too big »)
+const LOT_ECRITURES = 100;
+const TAILLE_INCONNUE = 600000; // élève du serveur que l'appareil ne connaît pas : il part seul (élève maximal : 571 Ko)
+const CLE_SURE = /^(?!__.*__$)[A-Za-z0-9_-]{1,100}$/;
+const NON_SKOOLS = "Ce fichier n'est pas une sauvegarde Skools.";
+export const MESSAGE_OUBLI = "Si un compte existe pour cette adresse, un mail vient de partir. Regarde aussi dans les courriers indésirables.";
+
+// Taille d'un objet en JSON UTF-8 : estimation de son poids dans un envoi à la base (DC-61).
+export const octets = x => new TextEncoder().encode(JSON.stringify(x)).length;
+export const verifierTailleFichier = n => (n > TAILLE_FICHIER_MAX ? "Ce fichier est trop gros pour une sauvegarde Skools." : null);
+export const nomSauvegarde = d => `skools-sauvegarde-${aujourdhui(d)}.json`;
+export const compterEvaluations = etat => Object.values(etat.evals).reduce((t, ev) => t + Object.values(ev).filter(x => x.n).length, 0);
+
+// La classe telle qu'elle s'écrit en ligne (DC-22, DC-47) ; niveaux null : la classe n'en a pas.
+export function classeEnLigne(etat) {
+  return {
+    classe: { nom: etat.classe.nom, annee: etat.classe.annee }, niveaux: etat.classe.niveaux ?? null,
+    planning: etat.planning, persos: Object.fromEntries(etat.persos.map(p => [p.id, persoEnLigne(p)])),
+    modifs: etat.modifs, masquees: etat.masquees,
+  };
+}
+const eleveEnLigne = (etat, e) => ({ prenom: e.prenom, ...(e.niveauEnLigne ? { niveau: e.niveauEnLigne } : {}), evals: etat.evals[e.id] || {} });
+
+// DC-60 : fichier de sauvegarde, version 1. Sans identifiant de compte ni d'élève, sans mail (choix 47).
+export function sauvegardeDepuisEtat(etat, maintenant) {
+  const { niveaux, ...classe } = classeEnLigne(etat);
+  return {
+    format: "skools-sauvegarde", version: 1, exporteLe: maintenant.toISOString(),
+    classe: niveaux ? { ...classe, niveaux } : classe, eleves: etat.eleves.map(e => eleveEnLigne(etat, e)),
+  };
+}
+
+// Table du fichier sans les clés qu'on ne peut pas écrire en ligne (vides, avec point ou barre, réservées, __proto__).
+function tableSure(x) {
+  const out = {};
+  if (!estTable(x)) return out;
+  for (const [k, v] of Object.entries(x)) if (CLE_SURE.test(k)) out[k] = v;
+  return out;
+}
+const cleSure = v => typeof v === "string" && CLE_SURE.test(v);
+
+// DC-60 : le fichier est une saisie non fiable ; rien n'est écrit tant qu'il n'est pas lu en entier.
+export function lireSauvegarde(texte) {
+  let f;
+  try { f = JSON.parse(texte); } catch { return { erreur: NON_SKOOLS }; }
+  if (!estTable(f) || f.format !== "skools-sauvegarde" || !Number.isInteger(f.version) || f.version < 1) return { erreur: NON_SKOOLS };
+  if (f.version > 1) return { erreur: "Cette sauvegarde vient d'une version plus récente de Skools. Recharge la page, puis réessaie." };
+  if (!estTable(f.classe) || !Array.isArray(f.eleves)) return { erreur: NON_SKOOLS };
+  if (f.eleves.length > ELEVES_MAX) return { erreur: `Ce fichier a ${f.eleves.length} élèves : une classe Skools en a ${ELEVES_MAX} au plus.` };
+  const c = f.classe;
+  const planning = tableSure(c.planning);
+  const modifs = tableSure(c.modifs);
+  const persos = {};
+  for (const [id, p] of Object.entries(tableSure(c.persos))) {
+    if (estTable(p) && cleSure(p.domaineId) && (p.sousDomaineId == null || cleSure(p.sousDomaineId))) persos[id] = p;
+  }
+  const masquees = Array.isArray(c.masquees) ? c.masquees.filter(cleSure) : [];
+  if (Object.keys(planning).length > 1000 || Object.keys(modifs).length > 1000 || masquees.length > 1000 || Object.keys(persos).length > 200) {
+    return { erreur: "Ce fichier dépasse les limites de Skools." };
+  }
+  const eleves = [];
+  for (const [i, brut] of f.eleves.entries()) {
+    const e = estTable(brut) ? brut : {};
+    const { prenom, erreur } = verifierPrenom(typeof e.prenom === "string" ? e.prenom : "");
+    if (erreur) return { erreur: `Élève ${i + 1} : ${erreur}` };
+    const evals = tableSure(e.evals);
+    if (Object.keys(evals).length > 1000) return { erreur: `Élève ${i + 1} : plus de 1 000 évaluations.` };
+    eleves.push({ id: `import-${i + 1}`, prenom, niveau: e.niveau, evals, creeLe: i });
+  }
+  const cc = estTable(c.classe) ? c.classe : {};
+  const etat = etatDepuisDocs({ classe: { nom: cc.nom, annee: cc.annee }, niveaux: c.niveaux, planning, persos, modifs, masquees }, eleves);
+  if (octets(classeEnLigne(etat)) > CLASSE_OCTETS_MAX) return { erreur: "La classe de ce fichier est trop grosse pour Skools." };
+  return { etat };
+}
+
+// DC-61 : écritures regroupées sous 400 Ko et 100 écritures ; une écriture plus grosse part seule.
+export function lots(items) {
+  const out = [];
+  let lot = [], total = 0;
+  for (const it of items) {
+    const t = it.taille ?? TAILLE_INCONNUE;
+    if (lot.length && (total + t > LOT_OCTETS || lot.length >= LOT_ECRITURES)) { out.push(lot); lot = []; total = 0; }
+    lot.push(it);
+    total += t;
+  }
+  if (lot.length) out.push(lot);
+  return out;
+}
+const suppressions = actuels => actuels.map(a => ({ doc: "eleve", id: a.id, supprimer: true, taille: a.taille ?? TAILLE_INCONNUE }));
+// Élèves du serveur, plus ceux de l'appareil pas encore envoyés ; la taille vient de l'appareil quand il les connaît.
+function fusionner(serveur, appareil) {
+  const tailles = new Map(appareil.map(a => [a.id, a.taille]));
+  const ids = [...new Set([...serveur.map(s => s.id), ...appareil.map(a => a.id)])];
+  return ids.map(id => ({ id, taille: tailles.get(id) }));
+}
+
+// DC-61 : phase 1, suppression des élèves actuels puis la classe remplacée ; phase 2, création des élèves du fichier.
+export function planImport(actuels, etat, nouvelId) {
+  const creations = etat.eleves.map(e => {
+    const creer = eleveEnLigne(etat, e);
+    return { doc: "eleve", id: nouvelId(), creer, taille: octets(creer) };
+  });
+  return { phase1: [...lots(suppressions(actuels)), [{ doc: "classe", remplacer: classeEnLigne(etat) }]], phase2: lots(creations) };
+}
+
+// Attend une promesse ms millisecondes au plus ; au-delà, rompt avec { delai: true } (DC-61, DC-62).
+export const borne = (promesse, ms) => Promise.race([promesse, new Promise((_, non) => setTimeout(() => non({ delai: true }), ms))]);
+
+// Confie tous les lots à la base dans l'ordre, puis attend leurs réponses : "ok", "delai" ou "refus".
+async function envoyerLots(liste, e, ms) {
+  try {
+    await e.borne(Promise.all(liste.map(l => e.envoyer(l))), ms);
+    return "ok";
+  } catch (x) {
+    return x && x.delai ? "delai" : "refus";
+  }
+}
+
+const IMPORT_REFUSE = "L'import n'a pas pu se terminer. Importe de nouveau le même fichier : ta classe actuelle est dans tes téléchargements.";
+// DC-61, choix 40, 48 : étapes données par l'appli (copier, attendreEnvois, lireServeur, elevesAppareil, envoyer, nouvelId, borne).
+export async function importer(etatImporte, e) {
+  if (e.copier() === false) return { ok: false, message: "La copie de ta classe actuelle n'a pas pu être téléchargée. Rien n'a changé." };
+  let serveur;
+  try {
+    await e.borne(e.attendreEnvois(), 15000);
+    serveur = await e.borne(e.lireServeur(), 15000);
+  } catch {
+    return { ok: false, message: "Il faut du réseau pour importer. Rien n'a changé." };
+  }
+  if (!serveur.classeExiste) return { ok: false, message: "Ta classe n'existe pas encore sur le serveur. Recharge la page, puis réessaie. Rien n'a changé." };
+  const plan = planImport(fusionner(serveur.eleves, e.elevesAppareil()), etatImporte, e.nouvelId);
+  const r1 = await envoyerLots(plan.phase1, e, 60000);
+  if (r1 === "delai") return { ok: false, message: "L'import attend le réseau. Les élèves du fichier ne sont pas encore créés : quand le réseau revient, importe de nouveau le même fichier." };
+  if (r1 === "refus") return { ok: false, message: IMPORT_REFUSE };
+  const r2 = await envoyerLots(plan.phase2, e, 60000);
+  if (r2 === "delai") return { ok: false, message: "L'import attend le réseau. Il se terminera seul au retour du réseau, même si tu fermes l'appli." };
+  if (r2 === "refus") return { ok: false, message: IMPORT_REFUSE };
+  return { ok: true, message: `Sauvegarde importée : ${etatImporte.eleves.length} élèves.` };
+}
+
+// DC-62, choix 41 et 46 : étapes données par l'appli (reauthentifier, attendreEnvois, lireServeur, elevesAppareil,
+// envoyer, retirerMarque, supprimerUtilisateur, effacerAppareil, borne). Chaque échec arrête tout.
+export async function supprimerCompte(e) {
+  try { await e.reauthentifier(); } catch (x) { return { etape: "mot de passe", message: messageMotDePasse(x?.code) }; }
+  try { await e.borne(e.attendreEnvois(), 15000); } catch {
+    return { etape: "réseau", message: "Il faut du réseau pour supprimer ton compte. Rien n'a été supprimé." };
+  }
+  const ECHEC = { etape: "données", message: "La suppression n'a pas pu se terminer. Vérifie le réseau, puis réessaie." };
+  const ATTENTE = { etape: "données", message: "La suppression attend le réseau. Une partie de ta classe sera peut-être supprimée quand il reviendra. Touche de nouveau « Supprimer définitivement » à ce moment-là." };
+  const suite = r => (r === "ok" ? null : r === "delai" ? ATTENTE : ECHEC);
+  // Lit la liste sur le serveur et la supprime, jusqu'à la trouver vide ; tours = suppressions permises.
+  const viderEleves = async tours => {
+    for (let t = 0; ; t++) {
+      let actuels;
+      try { actuels = fusionner((await e.borne(e.lireServeur(), 15000)).eleves, e.elevesAppareil()); } catch { return ECHEC; }
+      if (!actuels.length) return null;
+      if (t === tours) return ECHEC;
+      const r = suite(await envoyerLots(lots(suppressions(actuels)), e, 30000));
+      if (r) return r;
+    }
+  };
+  const eleves = await viderEleves(3);
+  if (eleves) return eleves;
+  e.retirerMarque(); // juste avant la classe : un échec plus tôt laisse l'appareil rouvrir sa classe hors ligne
+  const classe = suite(await envoyerLots([[{ doc: "classe", supprimer: true }]], e, 30000));
+  if (classe) return classe;
+  // Après la classe, la base ne crée plus aucun élève (choix 46) : cette relecture est la dernière utile.
+  const tard = await viderEleves(1);
+  if (tard) return tard;
+  try { await e.supprimerUtilisateur(); } catch {
+    return { etape: "compte", message: "Tes données sont supprimées, mais pas ton compte. Vérifie le réseau, puis touche de nouveau « Supprimer définitivement »." };
+  }
+  await e.effacerAppareil();
+  return { ok: true };
+}
+
+// Choix 41 : à la réauthentification, le mail est connu : on peut dire que le mot de passe est faux.
+export function messageMotDePasse(code) {
+  return ["auth/wrong-password", "auth/invalid-credential", "auth/invalid-login-credentials"].includes(code)
+    ? "Mot de passe incorrect." : messageErreur(code);
+}
+// Choix 44 : même message que le compte existe ou non ; c'est une information, pas une erreur.
+export function resultatOubli(code) {
+  return !code || code === "auth/user-not-found" ? { info: true, texte: MESSAGE_OUBLI } : { info: false, texte: messageErreur(code) };
 }

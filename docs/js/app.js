@@ -3,13 +3,14 @@
 import { initializeApp } from "../vendor/firebase-13.5.1/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut,
+  sendPasswordResetEmail, sendEmailVerification, reload, reauthenticateWithCredential, EmailAuthProvider, deleteUser,
 } from "../vendor/firebase-13.5.1/firebase-auth.js";
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, terminate, clearIndexedDbPersistence,
   doc, runTransaction, serverTimestamp,
 } from "../vendor/firebase-13.5.1/firebase-firestore.js";
 import { CONFIG_DEV, CONFIG_REEL, HOTE_REEL } from "./config.js";
-import { choisirConfig, messageErreur, verifierInscription, clesAEffacer, demarrageAppareil, CLES } from "./logique.js";
+import { choisirConfig, messageErreur, verifierInscription, clesAEffacer, demarrageAppareil, CLES, resultatOubli } from "./logique.js";
 import { creerDonnees } from "./donnees.js";
 import { demarrerEcrans, arreterEcrans } from "./ecrans.js";
 
@@ -27,6 +28,7 @@ let avaitCompte = false; // des écrans ont été ouverts dans cette page : la p
 let enDeconnexion = false; // cet onglet déconnecte lui-même : il se recharge à la fin, pas avant
 let connexionBloquee = false;
 const MESSAGE_BLOQUE = "Ferme les autres onglets de Skools, puis recharge la page.";
+const MESSAGE_RECHARGEMENT = "skools-message";
 
 const lireCle = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
 const ecrireCle = (cle, valeur) => { try { localStorage.setItem(cle, valeur); } catch { /* stockage refusé */ } };
@@ -50,7 +52,9 @@ function choisirMode(nouveau) {
   $("bouton-compte").textContent = inscription ? "Créer mon compte" : "Se connecter";
   $("mdp").autocomplete = inscription ? "new-password" : "current-password";
   $("aide-mdp").hidden = !inscription;
+  $("oubli").hidden = inscription;
   $("message-compte").textContent = connexionBloquee ? MESSAGE_BLOQUE : "";
+  $("info-compte").textContent = "";
 }
 
 // DC-38 : un autre compte ne doit pas s'ouvrir sur les données du précédent tant que l'appareil n'est pas effacé.
@@ -84,8 +88,10 @@ async function effacerAppareil() {
 }
 
 // DC-38 : « Se déconnecter » efface l'appareil, dans cet ordre ; la page se recharge, car Firestore arrêté ne resert plus.
-async function deconnecter() {
+// message : texte gardé le temps du rechargement, affiché une fois à l'écran de connexion (DC-62), sans prénom.
+async function deconnecter(message) {
   enDeconnexion = true;
+  if (message) { try { sessionStorage.setItem(MESSAGE_RECHARGEMENT, message); } catch { /* stockage refusé */ } }
   ecrireCle(CLES.effacer, "1");
   arreterEcrans();
   try { await borne(terminate(db), 3000); } catch { /* l'effacement le dira */ }
@@ -130,8 +136,37 @@ onAuthStateChanged(auth, async (utilisateur) => {
   const marque = lireCle(CLES.recue(uid)) === "1";
   // Tenue par true si la classe existe sur le serveur, false sinon (réseau absent : le verrou attend le serveur).
   const classeAssuree = marque ? null : assurerClasse(uid).then(() => true, () => false);
-  demarrerEcrans({ donnees: creerDonnees(db, uid), mail: utilisateur.email, surDeconnexion: deconnecter, marque, classeAssuree });
+  demarrerEcrans({ donnees: creerDonnees(db, uid), mail: utilisateur.email, surDeconnexion: deconnecter, marque, classeAssuree, compte: compteDe(utilisateur) });
 });
+
+// Tranche 6 : ce que les écrans font du compte (Réglages > Compte, DC-62, DC-65).
+function compteDe(utilisateur) {
+  return {
+    verifie: () => utilisateur.emailVerified,
+    // emailVerified n'est à jour qu'après reload ; true si la valeur a changé. Hors ligne : la dernière valeur connue.
+    async rafraichir() {
+      const avant = utilisateur.emailVerified;
+      try { await reload(utilisateur); } catch { return false; }
+      return utilisateur.emailVerified !== avant;
+    },
+    renvoyer: () => sendEmailVerification(utilisateur),
+    // Choix 41 : Firebase exige une connexion récente pour supprimer un compte.
+    reauthentifier: (mdp) => reauthenticateWithCredential(utilisateur, EmailAuthProvider.credential(utilisateur.email, mdp)),
+    // La fin de session que deleteUser déclenche ne doit pas recharger la page au milieu (DC-38).
+    async supprimerUtilisateur() {
+      enDeconnexion = true;
+      try { await deleteUser(utilisateur); } catch (e) { enDeconnexion = false; throw e; }
+    },
+    effacer: (message) => deconnecter(message),
+  };
+}
+
+// DC-62 : message gardé le temps du rechargement (suppression du compte), affiché une fois.
+try {
+  const m = sessionStorage.getItem(MESSAGE_RECHARGEMENT);
+  sessionStorage.removeItem(MESSAGE_RECHARGEMENT);
+  if (m) $("info-compte").textContent = m;
+} catch { /* stockage refusé */ }
 
 $("onglet-connexion").addEventListener("click", () => choisirMode("connexion"));
 $("onglet-inscription").addEventListener("click", () => choisirMode("inscription"));
@@ -153,12 +188,37 @@ $("form-compte").addEventListener("submit", async (evenement) => {
   const bouton = $("bouton-compte");
   bouton.disabled = true;
   try {
-    if (mode === "inscription") await createUserWithEmailAndPassword(auth, mail, mdp);
-    else await signInWithEmailAndPassword(auth, mail, mdp);
+    if (mode === "inscription") {
+      const { user } = await createUserWithEmailAndPassword(auth, mail, mdp);
+      // Choix 2 et 43 : le mail de vérification part sans être attendu ; son échec ne fait pas échouer l'inscription.
+      sendEmailVerification(user).catch(() => {});
+    } else await signInWithEmailAndPassword(auth, mail, mdp);
     $("mdp").value = "";
   } catch (e) {
     message.textContent = messageErreur(e?.code);
   } finally {
     bouton.disabled = connexionBloquee;
   }
+});
+
+// US-1.4, choix 44 : même message que le compte existe ou non, en information.
+$("oubli").addEventListener("click", async () => {
+  const mail = $("mail").value.trim();
+  const message = $("message-compte");
+  const info = $("info-compte");
+  message.textContent = "";
+  info.textContent = "";
+  if (!mail) { message.textContent = "Indique ton adresse mail."; return; }
+  const bouton = $("oubli");
+  bouton.disabled = true;
+  let r;
+  try {
+    await sendPasswordResetEmail(auth, mail);
+    r = resultatOubli(null);
+  } catch (e) {
+    r = resultatOubli(e?.code);
+  } finally {
+    bouton.disabled = false;
+  }
+  (r.info ? info : message).textContent = r.texte;
 });
