@@ -7,6 +7,7 @@ import {
   etatDepuisDocs, ecrituresEntre, nouvelleEvaluation, verifierPrenom, verifierPrenoms,
   CLES, peutOuvrir, doitMarquer, liaison, etatSauvegarde, texteAvantClasse, lireReport, compterAttente, envoiRetarde,
   suiteRefus, messageEcriture, texteDeconnexion, existeAvecReessais, creerGuichet,
+  NIVEAUX_CLASSE, nomClasseParDefaut, elevesDuNiveau, appliquerNiveaux, classerEleve, decocherNiveau, deplacerEtDecocher, prefixePerso,
 } from "./logique.js";
 
 /* =====================================================================
@@ -26,11 +27,6 @@ function textePeriodes(ps) {
   const mois = ps.flatMap(p => PERIODES[p]).map(n => infoMois(n).court.toLowerCase()).join(", ");
   return `${ps.length > 1 ? "Périodes" : "Période"} ${noms} (${mois})`;
 }
-const NIVEAUX_CLASSE = [
-  { id: "PS", libelle: "Petite section", dispo: false },
-  { id: "MS", libelle: "Moyenne section", dispo: false },
-  { id: "GS", libelle: "Grande section", dispo: true },
-];
 const ONGLETS = [
   { id: "eleves", libelle: "Élèves" }, { id: "programme", libelle: "Programme" },
   { id: "mois", libelle: "Mois" }, { id: "reglages", libelle: "Réglages" },
@@ -106,23 +102,28 @@ const ui = {
   scroll: {},
   formPerso: null,
   apresFermeture: null,
+  niveau: null,             // choix 34 : niveau affiché dans Programme et Mois, en mémoire seulement
+  choixNiveaux: new Set(),  // choix 29 : niveaux cochés, pas encore validés
+  ajoutNiveau: null,        // choix 33 : niveau des élèves ajoutés
 };
 /* Gardes contre les touchers fantômes : après la fermeture d'une feuille (feuilleJusqua), après un changement
    d'écran (vueJusqua, hors barre d'outils et onglets), et double toucher sur le même bouton (400 ms). */
 const gardes = { feuilleJusqua: 0, vueJusqua: 0, dernier: null, dernierT: 0 };
 
 /* =====================================================================
-   Programme embarqué -> catalogue filtré par niveau de classe
+   Programmes (un par niveau) -> un catalogue par niveau de la classe (DC-51, DC-52)
    ===================================================================== */
-const PROG = { meta: {}, domaines: [], erreur: "" };
-let CAT = { domaines: [], tousDomaines: [], comps: new Map(), liste: [] };
+const PROGS = {};   // PS, MS, GS : { meta, domaines, erreur }
+const CATALOGUE_VIDE = { domaines: [], tousDomaines: [], comps: new Map(), liste: [], masquees: [], erreur: "" };
+let CAT = CATALOGUE_VIDE;   // le catalogue de l'écran affiché
+let CATS = {};
 
-function construireCatalogue() {
-  const niveau = state.classe.niveau || "GS";
+function construireCatalogue(niveau) {
+  const prog = PROGS[niveau] || { domaines: [], erreur: PROGRAMME_INTROUVABLE };
   const pourNiveau = n => !Array.isArray(n) || !n.length || n.includes(niveau);
   const domaines = [], comps = new Map(), masquees = [], periodesDe = new Map(), ordreSource = [];
   const cache = new Set(state.masquees || []);
-  PROG.domaines.forEach((d, i) => {
+  prog.domaines.forEach((d, i) => {
     if (!d || typeof d !== "object") return;
     const dom = { id: String(d.id ?? `domaine-${i}`), nom: String(d.nom || d.court || "Domaine"), court: String(d.court || d.nom || "Domaine"), couleur: i % NB_COULEURS_DOMAINE, sous: [] };
     const sousBruts = Array.isArray(d.sousDomaines) ? d.sousDomaines.slice() : [];
@@ -155,7 +156,7 @@ function construireCatalogue() {
     domaines.push(dom);
   });
   for (const p of state.persos) {
-    if (!pourNiveau(p.niveaux) || comps.has(p.id)) continue;
+    if (p.niveau !== niveau || comps.has(p.id)) continue;   // choix 30 : une compétence ajoutée a un seul niveau
     let dom = domaines.find(d => d.id === p.domaineId);
     if (!dom) {
       dom = domaines.find(d => d.id === "__autres");
@@ -171,7 +172,41 @@ function construireCatalogue() {
   }
   const liste = [];
   for (const d of domaines) for (const s of d.sous) for (const c of s.comps) liste.push(c);
-  CAT = { domaines: domaines.filter(d => d.sous.some(s => s.comps.length)), tousDomaines: domaines, comps, liste, masquees, periodesDe, moisDefautDe: repartirPeriodes(ordreSource) };
+  return { domaines: domaines.filter(d => d.sous.some(s => s.comps.length)), tousDomaines: domaines, comps, liste, masquees, periodesDe, moisDefautDe: repartirPeriodes(ordreSource), erreur: prog.erreur || "" };
+}
+function construireCatalogues() {
+  CATS = {};
+  for (const n of state.classe.niveaux || []) CATS[n] = construireCatalogue(n);
+}
+const catalogueDe = n => CATS[n] || CATALOGUE_VIDE;
+const plusieursNiveaux = () => (state.classe.niveaux || []).length > 1;
+const libelleNiveauClasse = n => (NIVEAUX_CLASSE.find(x => x.id === n) || {}).libelle || "";
+// Niveau de l'écran affiché : celui de l'élève pour sa fiche, celui de la compétence pour Évaluer, sinon le filtre.
+function niveauEcran() {
+  const s = ui.sous[ui.onglet];
+  if (s && s.type === "fiche") { const e = state.eleves.find(x => x.id === s.eleveId); if (e && e.niveau) return e.niveau; }
+  if (s && s.type === "evaluer" && s.niveau) return s.niveau;
+  return ui.niveau;
+}
+// RD-3 : le catalogue d'un autre niveau, le temps d'un calcul synchrone ; CAT est remis en place même en cas d'erreur.
+function avecCatalogue(niveau, fn) {
+  const avant = CAT;
+  CAT = catalogueDe(niveau);
+  try { return fn(); } finally { CAT = avant; }
+}
+// Élèves de l'écran affiché : jamais un élève d'un autre niveau ni un élève « à classer » (DC-52).
+const elevesEcran = () => elevesDuNiveau(state.eleves, niveauEcran());
+// Ordre de la liste des élèves : les « à classer » d'abord, puis les autres par prénom.
+const ordreEleves = () => [...state.eleves.filter(e => !e.niveau), ...state.eleves.filter(e => e.niveau)];
+function filtreNiveauHTML() {
+  if (!plusieursNiveaux()) return "";
+  const nv = state.classe.niveaux;
+  return `<div class="segments${nv.length === 2 ? " deux" : ""}" role="group" aria-label="Niveau affiché">${nv.map(n =>
+    `<button data-action="filtre-niveau" data-n="${esc(n)}" aria-pressed="${n === ui.niveau}" aria-label="${esc(libelleNiveauClasse(n))}">${esc(n)}</button>`).join("")}</div>`;
+}
+function boutonsClasser(e) {
+  return `<span class="ligne-boutons" role="group" aria-label="Niveau de ${esc(e.prenom)}">${(state.classe.niveaux || []).map(n =>
+    `<button class="bouton secondaire" data-action="classer" data-id="${esc(e.id)}" data-n="${esc(n)}" aria-label="${esc(e.prenom)} en ${esc(libelleNiveauClasse(n))}">${esc(n)}</button>`).join("")}</span>`;
 }
 /* Mois par défaut : dans chaque domaine, les compétences d'une période (dans l'ordre du programme) sont coupées en deux,
    la première moitié au 1er mois de la période, la seconde au 2e. Une compétence sur plusieurs périodes reçoit un mois par période.
@@ -292,7 +327,7 @@ function historiqueHTML(ev) {
 function vueAccueil() {
   return `<section class="accueil">
     <div class="page-cahier seyes marge">
-      <p class="cursive-grande" aria-hidden="true">${esc(state.classe.nom || "Grande section")}</p>
+      <p class="cursive-grande" aria-hidden="true">${esc(state.classe.nom || nomClasseParDefaut(state.classe.niveaux))}</p>
       <h1>Suis les progrès de chaque élève, compétence par compétence.</h1>
       <p>Ajoute tes élèves, choisis les compétences du mois dans le programme, puis note le niveau de chacun d'un geste.</p>
     </div>
@@ -310,26 +345,38 @@ function vueEleves() {
   const n = state.eleves.length;
   const comps = compsFiltre("jusque");
   const m = infoMois(ui.mois);
-  const sous = comps.length
+  const plusieurs = plusieursNiveaux();
+  const sous = plusieurs ? `Progrès de chacun sur les compétences de son niveau programmées jusqu'en ${m.long}.`
+    : comps.length
     ? `Progrès sur les ${pluriel(comps.length, "compétence programmée", "compétences programmées")} jusqu'en ${m.long}.`
     : `Aucune compétence programmée jusqu'en ${m.long}.`;
-  const aProgrammer = n && !comps.length
+  // DC-52 : le compte de chaque élève se fait sur les compétences de son niveau.
+  const compsDe = {};
+  for (const nv of state.classe.niveaux || []) compsDe[nv] = avecCatalogue(nv, () => compsFiltre("jusque"));
+  const aClasser = state.eleves.filter(e => !e.niveau);
+  const blocAClasser = aClasser.length ? `<section class="bloc a-classer">
+      <h2>À classer : choisis leur niveau</h2>
+      <ul class="liste-a-classer">${aClasser.map(e => `<li class="eleve-a-classer"><span class="eleve-nom">${esc(e.prenom)}</span>${boutonsClasser(e)}</li>`).join("")}</ul>
+    </section>` : "";
+  const aProgrammer = n && !Object.values(compsDe).some(cs => cs.length)
     ? `<div class="pile" style="margin-top:4px"><button class="bouton large" data-action="aller-mois-choisir">Choisir les compétences du mois</button></div>` : "";
   let corps;
   if (!n) {
     corps = `<div class="vide liste-blanche"><p>Aucun élève pour l'instant.</p><button class="bouton" data-action="ajouter-eleves">${ICONES.plus}Ajouter des élèves</button></div>`;
   } else {
-    corps = `<ul class="liste-eleves">${state.eleves.map(e => {
-      const r = repartition(comps.map(c => niveauDe(e.id, c.id)));
+    const classes = state.eleves.filter(e => e.niveau);
+    corps = `${blocAClasser}${!classes.length ? "" : `<ul class="liste-eleves">${classes.map(e => {
+      const ce = compsDe[e.niveau] || [];
+      const r = repartition(ce.map(c => niveauDe(e.id, c.id)));
       return `<li class="eleve">
         <button class="eleve-ouvrir" data-action="ouvrir-eleve" data-id="${esc(e.id)}">
-          <span class="eleve-nom">${esc(e.prenom)}${attente.has(e.id) ? `<small class="attente"> — en attente d'envoi</small>` : ""}</span>
-          <span class="eleve-compte">${comps.length ? `<b>${nbAcquis(r)}</b>/${comps.length}` : ""}</span>
-          ${comps.length ? barreHTML(r, `${e.prenom} : ${nbAcquis(r)} acquises sur ${comps.length}`) : ""}
+          <span class="eleve-nom">${esc(e.prenom)}${plusieurs ? ` <small class="sigle-niveau" title="${esc(libelleNiveauClasse(e.niveau))}">${esc(e.niveau)}</small>` : ""}${attente.has(e.id) ? `<small class="attente"> — en attente d'envoi</small>` : ""}</span>
+          <span class="eleve-compte">${ce.length ? `<b>${nbAcquis(r)}</b>/${ce.length}` : ""}</span>
+          ${ce.length ? barreHTML(r, `${e.prenom} : ${nbAcquis(r)} acquises sur ${ce.length}`) : ""}
         </button>
-        <button class="icone-bouton" data-action="menu-eleve" data-id="${esc(e.id)}" aria-label="Renommer ou supprimer ${esc(e.prenom)}">${ICONES.points}</button>
+        <button class="icone-bouton" data-action="menu-eleve" data-id="${esc(e.id)}" aria-label="${plusieurs ? "Renommer, changer de niveau ou supprimer" : "Renommer ou supprimer"} ${esc(e.prenom)}">${ICONES.points}</button>
       </li>`;
-    }).join("")}</ul>
+    }).join("")}</ul>`}
     `;
   }
   return `<div class="vue">${astuce}
@@ -368,16 +415,26 @@ function compteDomaineFiche(eid, dom, compsFiltrees) {
   return `${a}/${liste.length} ${a > 1 ? "acquises" : "acquise"}${nonEv ? `, ${nonEv} non ${nonEv > 1 ? "évaluées" : "évaluée"}` : ""}`;
 }
 function vueFiche(s) {
-  const idx = state.eleves.findIndex(e => e.id === s.eleveId);
-  const el = state.eleves[idx];
+  const ordre = ordreEleves();
+  const idx = ordre.findIndex(e => e.id === s.eleveId);
+  const el = ordre[idx];
   const compsFiltrees = compsFiltre(ui.filtreFiche);
   const comps = ui.ficheNonEvaluees ? compsFiltrees.filter(c => !niveauDe(el.id, c.id)) : compsFiltrees;
   const m = infoMois(ui.mois);
   const nav = `<div class="nav-pas">
       <button class="icone-bouton" data-action="eleve-prec" aria-label="Élève précédent"${idx <= 0 ? " disabled" : ""}>${ICONES.gauche}</button>
-      <span class="pas-compte">${idx + 1}/${state.eleves.length}</span>
-      <button class="icone-bouton" data-action="eleve-suiv" aria-label="Élève suivant"${idx >= state.eleves.length - 1 ? " disabled" : ""}>${ICONES.droite}</button>
+      <span class="pas-compte">${idx + 1}/${ordre.length}</span>
+      <button class="icone-bouton" data-action="eleve-suiv" aria-label="Élève suivant"${idx >= ordre.length - 1 ? " disabled" : ""}>${ICONES.droite}</button>
     </div>`;
+  // Élève « à classer » : seulement le choix de son niveau (DC-52).
+  if (!el.niveau) return `${barreOutils(boutonRetour("Élèves"), nav)}
+  <div class="vue sous-outils">
+    <header class="fiche-nom seyes marge">
+      <h1 id="fiche-titre" tabindex="-1">${esc(el.prenom)}</h1>
+      <span class="fiche-actions"><button class="bouton-texte" data-action="menu-eleve" data-id="${esc(el.id)}">Modifier</button></span>
+    </header>
+    <section class="bloc a-classer"><h2>Choisis le niveau de ${esc(el.prenom)}</h2>${boutonsClasser(el)}</section>
+  </div>`;
   const filtres = [["mois", moisChoisiAutre() ? `Mois choisi : ${m.long}` : `Ce mois-ci (${majuscule(m.long)})`],
     ["jusque", moisChoisiAutre() ? `Jusqu'en ${m.long}` : "Programmées jusqu'ici"], ["tout", "Tout le programme"]];
   let liste = "";
@@ -385,7 +442,7 @@ function vueFiche(s) {
     liste = `<div class="vide liste-blanche"><p>Tout est évalué ici pour ${esc(el.prenom)}.</p>
       <button class="bouton secondaire" data-action="fiche-tout-voir">Voir aussi les compétences évaluées</button></div>`;
   } else if (!comps.length) {
-    const msg = ui.filtreFiche === "mois" ? `Rien n'est programmé en ${m.long}.` : ui.filtreFiche === "jusque" ? `Rien n'est programmé jusqu'en ${m.long}.` : (PROG.erreur || "Le programme est vide.");
+    const msg = ui.filtreFiche === "mois" ? `Rien n'est programmé en ${m.long}.` : ui.filtreFiche === "jusque" ? `Rien n'est programmé jusqu'en ${m.long}.` : (CAT.erreur || "Le programme est vide.");
     liste = `<div class="vide liste-blanche"><p>${esc(msg)}</p>
       ${ui.filtreFiche !== "tout" ? `<button class="bouton secondaire" data-action="filtre-fiche" data-f="tout">Voir tout le programme</button>` : ""}
       <button class="bouton" data-action="aller-mois-choisir">Choisir les compétences du mois</button></div>`;
@@ -409,6 +466,7 @@ function vueFiche(s) {
       <h1 id="fiche-titre" tabindex="-1">${esc(el.prenom)}</h1>
       <span class="fiche-actions"><button class="bouton-texte" data-action="apercu-profil" data-id="${esc(el.id)}">Imprimer</button><button class="bouton-texte" data-action="menu-eleve" data-id="${esc(el.id)}">Modifier</button></span>
     </header>
+    ${plusieursNiveaux() ? `<p class="sous-tete">${esc(libelleNiveauClasse(el.niveau))}</p>` : ""}
     ${noteMoisChoisi()}
     <div class="resume" id="fiche-resume">${resumeFiche(el.id)}</div>
     <div class="segments" role="group" aria-label="Compétences affichées">
@@ -443,9 +501,10 @@ function ligneFiche(el, c) {
 }
 
 function resumeEval(cid) {
-  const r = repartition(state.eleves.map(e => niveauDe(e.id, cid)));
-  const evalues = state.eleves.length - r[""];
-  return `<div class="eval-barre">${barreHTML(r)}<span class="eval-compte" aria-label="${evalues} élèves évalués sur ${state.eleves.length}">${evalues}/${state.eleves.length}</span></div>`;
+  const eleves = elevesEcran();
+  const r = repartition(eleves.map(e => niveauDe(e.id, cid)));
+  const evalues = eleves.length - r[""];
+  return `<div class="eval-barre">${barreHTML(r)}<span class="eval-compte" aria-label="${evalues} élèves évalués sur ${eleves.length}">${evalues}/${eleves.length}</span></div>`;
 }
 function boutonsNiveau(eid, cid, n, prenom) {
   return `<div class="choix-niveau" role="group" aria-label="Niveau de ${esc(prenom)}">${NIVEAUX.slice(1).map(o =>
@@ -476,10 +535,11 @@ function majResumeEval(cid) {
   const r = $("#eval-resume");
   if (r) { r.innerHTML = resumeEval(cid); appliquerBarres(r); }
   const l = $("#eval-legende");
-  if (l) l.innerHTML = legendeInitiales(repartition(state.eleves.map(e => niveauDe(e.id, cid))));
+  if (l) l.innerHTML = legendeInitiales(repartition(elevesEcran().map(e => niveauDe(e.id, cid))));
 }
 function vueEvaluer(s) {
   const c = CAT.comps.get(s.compId);
+  const eleves = elevesEcran();
   const liste = s.liste && s.liste.length > 1 ? s.liste : null;
   const i = liste ? liste.indexOf(c.id) : -1;
   const m = infoMois(ui.mois);
@@ -502,27 +562,28 @@ function vueEvaluer(s) {
     <section class="eval-tete dc${c.domaine.couleur}">
       <p class="eval-domaine">${esc(c.domaine.court)}${c.perso ? ` <span class="tag-perso">Perso</span>` : ""}</p>
       <h1 class="eval-titre" id="eval-titre" tabindex="-1">${esc(c.court)}</h1>
-      ${state.eleves.length ? `<div class="eval-outils">
+      ${eleves.length ? `<div class="eval-outils">
         <div id="eval-resume">${resumeEval(c.id)}</div>
         <button class="bouton secondaire" data-action="tous-a-ouvrir" data-comp="${esc(c.id)}">Tous à…</button>
       </div>
-      <div id="eval-legende"${ui.legendeOuverte ? "" : " hidden"}>${legendeInitiales(repartition(state.eleves.map(e => niveauDe(e.id, c.id))))}</div>` : ""}
+      <div id="eval-legende"${ui.legendeOuverte ? "" : " hidden"}>${legendeInitiales(repartition(eleves.map(e => niveauDe(e.id, c.id))))}</div>` : ""}
       <div class="eval-replis">
-        ${state.eleves.length ? `<button class="bouton-texte replis" data-action="eval-legende" aria-expanded="${!!ui.legendeOuverte}" aria-controls="eval-legende">Légende${ICONES.bas}</button>` : ""}
+        ${eleves.length ? `<button class="bouton-texte replis" data-action="eval-legende" aria-expanded="${!!ui.legendeOuverte}" aria-controls="eval-legende">Légende${ICONES.bas}</button>` : ""}
         ${texteDiff ? `<button class="bouton-texte replis" data-action="texte-eval" aria-expanded="false" aria-controls="eval-texte">${c.perso ? "Voir le texte complet" : "Texte officiel"}${ICONES.bas}</button>` : ""}
         ${c.exemple ? `<button class="bouton-texte replis" data-action="deplier" aria-expanded="false" aria-controls="eval-exemple">Exemple d'activité${ICONES.bas}</button>` : ""}
       </div>
       ${texteDiff ? `<p id="eval-texte" class="texte-officiel" hidden>${esc(c.libelle)}</p>` : ""}
       ${c.exemple ? `<p id="eval-exemple" class="texte-officiel exemple" hidden>${esc(c.exemple)}</p>` : ""}
     </section>
-    ${state.eleves.length ? `<ul class="eval-liste">${state.eleves.map(e => ligneEval(e, c.id)).join("")}</ul>${suite}` : `<div class="vide liste-blanche"><p>Ajoute d'abord tes élèves pour les évaluer.</p><button class="bouton" data-action="ajouter-eleves">${ICONES.plus}Ajouter des élèves</button></div>`}
+    ${eleves.length ? `<ul class="eval-liste">${eleves.map(e => ligneEval(e, c.id)).join("")}</ul>${suite}` : `<div class="vide liste-blanche"><p>${state.eleves.length ? `Aucun élève en ${esc(libelleNiveauClasse(niveauEcran()))}.` : "Ajoute d'abord tes élèves pour les évaluer."}</p><button class="bouton" data-action="ajouter-eleves">${ICONES.plus}Ajouter des élèves</button></div>`}
   </div>`;
 }
 function ouvrirTousA(cid) {
   const c = CAT.comps.get(cid);
   if (!c) return;
-  const total = state.eleves.length;
-  const nonEv = state.eleves.filter(e => !niveauDe(e.id, cid)).length;
+  const eleves = elevesEcran();
+  const total = eleves.length;
+  const nonEv = eleves.filter(e => !niveauDe(e.id, cid)).length;
   const mixte = nonEv > 0 && nonEv < total;
   ouvrirFeuille(`${teteFeuille("Mettre tous les élèves à…", `<p class="feuille-sur">${esc(c.court)}</p>`)}
     ${mixte ? `<label class="case" for="tous-seulement"><input type="checkbox" id="tous-seulement" checked>Seulement les ${nonEv} élèves pas encore évalués</label>` : ""}
@@ -531,7 +592,7 @@ function ouvrirTousA(cid) {
 }
 function appliquerTousA(cid, n) {
   const seulement = !!($("#tous-seulement") && $("#tous-seulement").checked);
-  const cibles = state.eleves.filter(e => !seulement || !niveauDe(e.id, cid));
+  const cibles = elevesEcran().filter(e => !seulement || !niveauDe(e.id, cid));
   const avant = cibles.map(e => [e.id, evalDe(e.id, cid) ? copie(evalDe(e.id, cid)) : null]);
   let nb = 0;
   cibles.forEach(e => { if (definirNiveau(e.id, cid, n)) nb++; });
@@ -551,7 +612,7 @@ function appliquerTousA(cid, n) {
         enregistrer();
       });
       const s = ui.sous[ui.onglet];
-      if (s && s.type === "evaluer" && s.compId === cid) { state.eleves.forEach(e => majLigneEval(e.id, cid)); majResumeEval(cid); }
+      if (s && s.type === "evaluer" && s.compId === cid) { elevesEcran().forEach(e => majLigneEval(e.id, cid)); majResumeEval(cid); }
       toast("Annulé.");
     },
   });
@@ -561,7 +622,7 @@ function correspond(c, q) {
   return sansAccents(c.court).includes(q) || sansAccents(c.libelle).includes(q) || sansAccents(c.domaine.nom).includes(q) || sansAccents(c.domaine.court).includes(q) || sansAccents(c.sous.nom).includes(q);
 }
 function listeProgrammeHTML() {
-  if (!CAT.liste.length) return `<div class="vide liste-blanche"><p>${esc(PROG.erreur || "Aucune compétence pour ce niveau.")}</p></div>`;
+  if (!CAT.liste.length) return `<div class="vide liste-blanche"><p>${esc(CAT.erreur || "Aucune compétence pour ce niveau.")}</p></div>`;
   const q = sansAccents(ui.recherche.trim());
   let html = "";
   for (const d of CAT.domaines) {
@@ -589,10 +650,10 @@ function listeProgrammeHTML() {
 function vueProgramme() {
   const total = CAT.liste.length;
   const prog = CAT.liste.filter(c => moisDe(c.id).length).length;
-  const niv = NIVEAUX_CLASSE.find(n => n.id === state.classe.niveau) || NIVEAUX_CLASSE[2];
   return `<div class="vue">
     <div class="tete-vue">
-      <div><h1>Programme</h1><p class="sous-tete">${esc(niv.libelle)} : ${pluriel(total, "compétence", "compétences")}, dont ${prog} ${prog > 1 ? "programmées" : "programmée"}. Touche une compétence pour choisir ses mois, ou coches-en beaucoup d'un coup :</p>
+      ${filtreNiveauHTML()}
+      <div><h1>Programme</h1><p class="sous-tete">${esc(libelleNiveauClasse(ui.niveau))} : ${pluriel(total, "compétence", "compétences")}, dont ${prog} ${prog > 1 ? "programmées" : "programmée"}. Touche une compétence pour choisir ses mois, ou coches-en beaucoup d'un coup :</p>
         <button class="bouton-texte" data-action="aller-mois-choisir">Mois › Choisir les compétences du mois</button></div>
       <div class="recherche">${ICONES.loupe}<label class="vh" for="recherche-programme">Chercher une compétence</label>
         <input id="recherche-programme" type="search" placeholder="Chercher une compétence" value="${esc(ui.recherche)}" autocomplete="off" enterkeyhint="search"></div>
@@ -627,8 +688,9 @@ function vueMois() {
   }).join("");
   const choisir = `<button class="bouton ${comps.length ? "secondaire" : ""} large" data-action="choisir-comps">Choisir les compétences du mois</button>`;
   const ligneComp = c => {
-    const n = state.eleves.length;
-    const r = repartition(state.eleves.map(e => niveauDe(e.id, c.id)));
+    const eleves = elevesEcran();
+    const n = eleves.length;
+    const r = repartition(eleves.map(e => niveauDe(e.id, c.id)));
     return `<li><button class="mois-comp" data-action="evaluer-comp" data-id="${esc(c.id)}">
       <span class="mc-corps"><span class="mc-libelle">${esc(c.court)}${c.perso ? ` <span class="tag-perso">Perso</span>` : ""}</span>
       ${n ? `<span class="mc-ligne">${barreHTML(r, c.court)}<span class="mc-compte">${n - r[""]}/${n}</span></span>` : ""}</span>
@@ -659,10 +721,10 @@ function vueMois() {
     }
   }
   return `<div class="vue">
-    <div class="tete-vue"><h1>Mois</h1></div>
+    <div class="tete-vue">${filtreNiveauHTML()}<h1>Mois</h1></div>
     <div class="mois-grille" role="group" aria-label="Choisir le mois">${grille}</div>
     <h2 class="mois-titre">${majuscule(m.long)}</h2>
-    <p class="sous-tete">${comps.length ? `${pluriel(comps.length, "compétence programmée", "compétences programmées")}. ${state.eleves.length ? "Touche une compétence pour évaluer la classe." : "Ajoute tes élèves pour les évaluer."}` : ""}</p>
+    <p class="sous-tete">${comps.length ? `${pluriel(comps.length, "compétence programmée", "compétences programmées")}. ${elevesEcran().length ? "Touche une compétence pour évaluer la classe." : state.eleves.length ? `Aucun élève en ${libelleNiveauClasse(ui.niveau)}.` : "Ajoute tes élèves pour les évaluer."}` : ""}</p>
     ${comps.length ? `<div class="pile" style="margin:0 0 16px">${choisir}${boutonReprendre()}</div>` : ""}
     ${corps}
     ${blocAnnuelles}
@@ -681,7 +743,7 @@ function autresMois(id) {
   return moisDe(id).filter(x => x !== ui.mois).map(x => `<span class="badge-mois">${infoMois(x).court}</span>`).join("");
 }
 function listeChoixHTML() {
-  if (!CAT.liste.length) return `<div class="vide liste-blanche"><p>${esc(PROG.erreur || "Aucune compétence pour ce niveau.")}</p></div>`;
+  if (!CAT.liste.length) return `<div class="vide liste-blanche"><p>${esc(CAT.erreur || "Aucune compétence pour ce niveau.")}</p></div>`;
   const q = sansAccents(ui.rechercheChoix.trim());
   let html = "";
   for (const d of CAT.domaines) {
@@ -750,11 +812,12 @@ function vueReglages() {
     <section class="bloc">
       <h2>Classe</h2>
       <label class="champ-label" for="reglage-nom">Nom de la classe</label>
-      <input id="reglage-nom" class="champ" type="text" value="${esc(state.classe.nom)}" maxlength="80" autocomplete="off">
+      <input id="reglage-nom" class="champ" type="text" value="${esc(state.classe.nom)}" placeholder="${esc(nomClasseParDefaut(state.classe.niveaux))}" maxlength="80" autocomplete="off">
       <label class="champ-label" for="reglage-annee">Année scolaire</label>
       <input id="reglage-annee" class="champ" type="text" value="${esc(state.classe.annee)}" maxlength="20" autocomplete="off" placeholder="2026-2027">
-      <label class="champ-label" for="reglage-niveau">Niveau</label>
-      <select id="reglage-niveau" class="champ">${NIVEAUX_CLASSE.slice().reverse().map(n => `<option value="${n.id}"${n.id === state.classe.niveau ? " selected" : ""}${n.dispo ? "" : " disabled"}>${esc(n.libelle)}${n.dispo ? "" : " (bientôt)"}</option>`).join("")}</select>
+      <p class="champ-label" id="reglage-niveaux-titre">Niveaux de la classe</p>
+      ${state.classe.niveaux ? `<div class="segments" role="group" aria-labelledby="reglage-niveaux-titre">${NIVEAUX_CLASSE.map(n => `<button data-action="basculer-niveau" data-n="${esc(n.id)}" aria-pressed="${state.classe.niveaux.includes(n.id)}">${esc(n.libelle)}</button>`).join("")}</div>`
+        : `<p class="aide">Choisis d'abord les niveaux de ta classe dans l'onglet Élèves.</p>`}
     </section>
     <section class="bloc">
       <h2>Programme</h2>
@@ -787,6 +850,16 @@ function vueReglages() {
 /* =====================================================================
    Rendu
    ===================================================================== */
+// Choix 29 : avant tout autre écran, la classe choisit ses niveaux.
+function vueChoixNiveaux() {
+  const choisis = ui.choixNiveaux;
+  return `<div class="vue"><section class="bloc choix-niveaux">
+    <h1 id="choix-niveaux-titre">Coche le ou les niveaux de ta classe</h1>
+    <p class="aide">Tu pourras les changer plus tard dans Réglages.</p>
+    <div class="pile" role="group" aria-labelledby="choix-niveaux-titre">${NIVEAUX_CLASSE.map(n => `<button class="bouton secondaire large case-niveau" data-action="cocher-niveau" data-n="${esc(n.id)}" aria-pressed="${choisis.has(n.id)}">${choisis.has(n.id) ? ICONES.coche : ""}${esc(n.libelle)}</button>`).join("")}</div>
+    <div class="pile"><button class="bouton large" data-action="valider-niveaux"${choisis.size ? "" : " disabled"}>Valider</button></div>
+  </section></div>`;
+}
 function cleVue() {
   const s = ui.sous[ui.onglet];
   return s ? `${ui.onglet}:${s.type}${s.apercu ? "-apercu" : ""}:${s.eleveId || s.compId || ""}` : ui.onglet;
@@ -794,14 +867,19 @@ function cleVue() {
 function htmlVue() {
   // DC-36 : un appareil neuf hors ligne dit que la classe viendra au retour du réseau.
   if (!ui.pret) return `<div class="vue"><p class="chargement">${esc(donnees ? texteAvantClasse(etatLiaison()) : "Chargement…")}</p></div>`;
-  // DC-27 : sans programme, aucun écran qui en dépend ; Réglages reste ouvert pour se déconnecter.
-  if (PROG.erreur && ui.onglet !== "reglages") {
-    return `<div class="vue"><div class="vide liste-blanche"><p>${esc(PROG.erreur)}</p>
+  if (!state.classe.niveaux && ui.onglet !== "reglages") return vueChoixNiveaux();
+  let s = ui.sous[ui.onglet];
+  if (s && s.type === "fiche" && !state.eleves.some(e => e.id === s.eleveId)) s = ui.sous[ui.onglet] = null;
+  if (s && s.type === "evaluer" && !CAT.comps.has(s.compId)) s = ui.sous[ui.onglet] = null;
+  CAT = catalogueDe(niveauEcran());
+  // DC-27, DC-51 : sans le programme de son niveau, aucun écran qui en dépend ; la liste des élèves et Réglages restent ouverts.
+  const ficheAClasser = s && s.type === "fiche" && !(state.eleves.find(e => e.id === s.eleveId) || {}).niveau;
+  if (CAT.erreur && ui.onglet !== "reglages" && !ficheAClasser && !(ui.onglet === "eleves" && !s)) {
+    return `<div class="vue"><div class="vide liste-blanche"><p>${esc(CAT.erreur)}</p>
       <button class="bouton" data-action="recharger">Recharger</button></div></div>`;
   }
-  const s = ui.sous[ui.onglet];
-  if (s && s.type === "fiche") { if (state.eleves.some(e => e.id === s.eleveId)) return s.apercu ? vueApercu(s) : vueFiche(s); ui.sous[ui.onglet] = null; }
-  if (s && s.type === "evaluer") { if (CAT.comps.has(s.compId)) return vueEvaluer(s); ui.sous[ui.onglet] = null; }
+  if (s && s.type === "fiche") return s.apercu && !ficheAClasser ? vueApercu(s) : vueFiche(s);   // pas d'aperçu vide pour un élève devenu « à classer »
+  if (s && s.type === "evaluer") return vueEvaluer(s);
   if (s && s.type === "choisir") return vueChoisir();
   if (ui.onglet === "programme") return vueProgramme();
   if (ui.onglet === "mois") return vueMois();
@@ -809,7 +887,10 @@ function htmlVue() {
   return vueEleves();
 }
 function rendre() {
-  construireCatalogue();
+  const nv = state.classe.niveaux;
+  if (nv && !nv.includes(ui.niveau)) ui.niveau = nv[0];   // choix 34 : le niveau choisi est sorti de la classe
+  construireCatalogues();
+  CAT = catalogueDe(niveauEcran());
   rendreEntete();
   rendreBandeaux();
   rendreOnglets();
@@ -834,7 +915,7 @@ function rendre() {
   if (ui.sous[ui.onglet] && ui.sous[ui.onglet].type === "choisir") majGroupesChoix();
 }
 function rendreEntete() {
-  $("#nom-classe").textContent = state.classe.nom || "Ma classe";
+  $("#nom-classe").textContent = state.classe.nom || nomClasseParDefaut(state.classe.niveaux);
   $("#entete-annee").textContent = state.classe.annee || "";
   majEtatSauvegarde();
 }
@@ -976,10 +1057,13 @@ function lirePrenoms(t) {
   return lignes.map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean).map(l => l.slice(0, 60));
 }
 function ouvrirAjoutEleves() {
+  ui.ajoutNiveau = ui.niveau;
   ouvrirFeuille(`${teteFeuille("Ajouter des élèves")}
     <label class="champ-label" for="ajout-prenoms">Un prénom par ligne</label>
     <p class="aide">Tu peux coller directement la liste de ta classe.</p>
     <textarea id="ajout-prenoms" class="champ" rows="8" autocapitalize="words" autocomplete="off" spellcheck="false" placeholder="Léa&#10;Noah&#10;Inès"></textarea>
+    ${plusieursNiveaux() ? `<p class="champ-label" id="ajout-niveau-titre">Niveau de ces élèves</p>
+    <div class="segments${state.classe.niveaux.length === 2 ? " deux" : ""}" role="group" aria-labelledby="ajout-niveau-titre">${state.classe.niveaux.map(n => `<button data-action="ajout-niveau" data-n="${esc(n)}" aria-pressed="${n === ui.ajoutNiveau}">${esc(libelleNiveauClasse(n))}</button>`).join("")}</div>` : ""}
     <p id="ajout-doublons" class="avertissement" role="status"></p>
     <p id="ajout-erreur" class="avertissement" role="alert"></p>
     <button class="bouton large" id="ajout-bouton" data-action="ajout-valider" disabled>Ajouter</button>`);
@@ -1016,6 +1100,9 @@ function ouvrirMenuEleve(id) {
     <div class="ligne-champ"><input id="renommer-prenom" class="champ" type="text" value="${esc(el.prenom)}" maxlength="40" autocomplete="off" autocapitalize="words" enterkeyhint="done">
       <button class="bouton" data-action="renommer-valider" data-id="${esc(id)}">Renommer</button></div>
     <p id="renommer-erreur" class="avertissement" role="alert"></p>
+    ${plusieursNiveaux() && el.niveau ? `<hr class="filet">
+    <p class="champ-label">Changer de niveau (${esc(el.niveau)} aujourd'hui)</p>
+    <div class="ligne-boutons">${state.classe.niveaux.filter(n => n !== el.niveau).map(n => `<button class="bouton secondaire" data-action="changer-niveau" data-id="${esc(id)}" data-n="${esc(n)}">${esc(libelleNiveauClasse(n))}</button>`).join("")}</div>` : ""}
     <hr class="filet">
     <button class="bouton danger large" data-action="eleve-supprimer" data-id="${esc(id)}">Supprimer ${esc(el.prenom)}</button>`);
 }
@@ -1039,9 +1126,9 @@ function ouvrirFicheComp(id) {
     <p class="champ-label" id="comp-mois-titre">Mois où tu la travailles</p>
     <div class="puces-mois" role="group" aria-labelledby="comp-mois-titre">${MOIS.map(m => `<button class="mois-puce" data-action="basculer-mois" data-id="${esc(id)}" data-mois="${m.n}" aria-pressed="${mois.includes(m.n)}" aria-label="${majuscule(m.long)}">${m.court}</button>`).join("")}</div>
     ${noteMois}
-    ${state.eleves.length
+    ${elevesEcran().length
       ? `<button class="bouton large" data-action="evaluer-comp" data-id="${esc(id)}">Évaluer la classe sur cette compétence</button>`
-      : `<button class="bouton large" disabled>Évaluer la classe sur cette compétence</button><p class="aide">Ajoute d'abord tes élèves dans l'onglet Élèves.</p>`}
+      : `<button class="bouton large" disabled>Évaluer la classe sur cette compétence</button><p class="aide">${state.eleves.length ? `Aucun élève en ${esc(libelleNiveauClasse(niveauEcran()))}.` : "Ajoute d'abord tes élèves dans l'onglet Élèves."}</p>`}
     <div class="ligne-boutons" style="margin-top:12px">
       ${c.perso
         ? `<button class="bouton secondaire" data-action="modifier-perso" data-id="${esc(id)}">Modifier</button>
@@ -1098,7 +1185,7 @@ async function retablir(quoi) {
     textes: { titre: "Remettre les textes du programme ?", texte: "Tes libellés et exemples modifiés seront remplacés par ceux du programme.", ok: "Remettre les textes" },
     masquees: { titre: "Réafficher les compétences masquées ?", texte: "Toutes les compétences masquées reviennent dans le programme.", ok: "Réafficher" },
   }[quoi];
-  if (!(await confirmer(textes))) return;
+  if (!(await confirmer({ ...textes, texte: textes.texte + (plusieursNiveaux() ? " Cela vaut pour tous les niveaux de la classe." : "") }))) return;
   if (quoi === "mois") for (const id of Object.keys(state.planning)) if (!state.persos.some(p => p.id === id)) delete state.planning[id];
   if (quoi === "textes") state.modifs = {};
   if (quoi === "masquees") state.masquees = [];
@@ -1141,7 +1228,7 @@ function enregistrerPerso() {
   let p = f.id ? state.persos.find(x => x.id === f.id) : null;
   if (p) Object.assign(p, { domaineId, sousDomaineId, libelle, court: couper(libelle), exemple });
   else {
-    p = { id: nouvelId("perso_"), domaineId, sousDomaineId, libelle, court: couper(libelle), exemple, niveaux: [state.classe.niveau || "GS"] };
+    p = { id: nouvelId(prefixePerso(ui.niveau)), domaineId, sousDomaineId, libelle, court: couper(libelle), exemple, niveau: ui.niveau };
     state.persos.push(p);
   }
   fixerMois(p.id, [...f.mois]);
@@ -1211,7 +1298,10 @@ const PROFIL_CSS = `.profil{font-family:var(--police-texte,system-ui,-apple-syst
 .profil,.profil *{-webkit-print-color-adjust:exact;print-color-adjust:exact}`;
 function profilCorps(eid) {
   const el = state.eleves.find(e => e.id === eid);
-  if (!el) return "";
+  return el && el.niveau ? avecCatalogue(el.niveau, () => profilCorpsNiveau(el)) : "";
+}
+function profilCorpsNiveau(el) {
+  const eid = el.id;
   const evals = state.evals[eid] || {};
   const tous = [...CAT.liste, ...CAT.masquees];
   const evaluees = tous.filter(c => evals[c.id] && evals[c.id].n);
@@ -1240,7 +1330,7 @@ function profilCorps(eid) {
   if (!corps) corps = `<p>Aucune compétence évaluée pour l'instant.</p>`;
   const legende = NIVEAUX.slice(1).map(n => `${pastille(n.id)} ${r[n.id] || 0}`).join(" &nbsp; ");
   const aide = NIVEAUX.filter(n => n.aide).map(n => `<p class="p-note"><strong>${esc(n.libelle)}</strong> : ${esc(n.aide)}.</p>`).join("");
-  const classe = [state.classe.nom, state.classe.annee].filter(Boolean).join(" · ");
+  const classe = [state.classe.nom || nomClasseParDefaut(state.classe.niveaux), state.classe.annee].filter(Boolean).join(" · ");
   const le = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
   const a = r.acquis || 0;
   return `<h1>${esc(el.prenom)}</h1>
@@ -1405,15 +1495,16 @@ function allerOnglet(id) {
 }
 function ouvrirEvaluation(compId) {
   const liste = ui.onglet === "mois" ? CAT.liste.filter(c => programmeeEn(c.id, ui.mois)).map(c => c.id) : null;
-  ouvrirSousVue({ type: "evaluer", compId, liste });
+  ouvrirSousVue({ type: "evaluer", compId, liste, niveau: niveauEcran() });
 }
 function deplacerSous(pas, champ) {
   const s = ui.sous[ui.onglet];
   if (!s) return;
   if (champ === "eleve") {
-    const i = state.eleves.findIndex(e => e.id === s.eleveId) + pas;
-    if (i < 0 || i >= state.eleves.length) return;
-    ui.sous[ui.onglet] = { type: "fiche", eleveId: state.eleves[i].id };
+    const ordre = ordreEleves();
+    const i = ordre.findIndex(e => e.id === s.eleveId) + pas;
+    if (i < 0 || i >= ordre.length) return;
+    ui.sous[ui.onglet] = { type: "fiche", eleveId: ordre[i].id };
   } else {
     const i = (s.liste || []).indexOf(s.compId) + pas;
     if (i < 0 || i >= s.liste.length) return;
@@ -1462,12 +1553,16 @@ const ACTIONS = {
     const { prenoms, erreur } = verifierPrenoms($("#ajout-prenoms").value);
     if (erreur) { $("#ajout-erreur").textContent = erreur; return; }
     if (!prenoms.length) return;
-    const nouveaux = prenoms.map(p => ({ id: nouvelId("e_"), prenom: p }));
+    // Choix 33 : le niveau choisi dans la feuille, ou le seul niveau de la classe ; il s'écrit avec l'élève (DC-48).
+    const niveaux = state.classe.niveaux || [];
+    const niv = plusieursNiveaux() ? ui.ajoutNiveau : niveaux[0];
+    if (!niveaux.includes(niv)) return;
+    const nouveaux = prenoms.map(p => ({ id: nouvelId("e_"), prenom: p, niveau: niv, niveauEnLigne: niv }));
     state.eleves.push(...nouveaux);
     enregistrer();
     fermerFeuille();
     rendre();
-    toast(`${pluriel(nouveaux.length, "élève ajouté", "élèves ajoutés")}.`);
+    toast(`${pluriel(nouveaux.length, "élève ajouté", "élèves ajoutés")}${plusieursNiveaux() ? ` en ${niv}` : ""}.`);
   },
   "ouvrir-eleve": el => ouvrirSousVue({ type: "fiche", eleveId: el.dataset.id }),
   "retour": () => fermerSousVue(),
@@ -1476,6 +1571,79 @@ const ACTIONS = {
   "comp-prec": () => deplacerSous(-1, "comp"),
   "comp-suiv": () => deplacerSous(1, "comp"),
   "menu-eleve": el => ouvrirMenuEleve(el.dataset.id),
+  // Choix 34 : filtre de niveau de Programme et de Mois.
+  "filtre-niveau": el => { if ((state.classe.niveaux || []).includes(el.dataset.n)) { ui.niveau = el.dataset.n; rendre(); } },
+  // Choix 29 : cocher puis valider les niveaux de la classe.
+  "cocher-niveau": el => {
+    const n = el.dataset.n;
+    if (ui.choixNiveaux.has(n)) ui.choixNiveaux.delete(n); else ui.choixNiveaux.add(n);
+    rendre();
+  },
+  "valider-niveaux": () => {
+    if (!ui.choixNiveaux.size || state.classe.niveaux) return;
+    appliquerNiveaux(state, [...ui.choixNiveaux]);
+    ui.choixNiveaux = new Set();
+    enregistrer();
+    rendre();
+  },
+  // Réglages : cocher ajoute un niveau ; décocher le dernier est refusé ; décocher un niveau qui a des élèves demande où les passer (choix 31).
+  "basculer-niveau": el => {
+    const n = el.dataset.n, niveaux = state.classe.niveaux || [];
+    if (!niveaux.includes(n)) {
+      appliquerNiveaux(state, [...niveaux, n]); enregistrer(); rendre();
+      toast(`${libelleNiveauClasse(n)} ajoutée à la classe.`);
+      return;
+    }
+    const r = decocherNiveau(state, n);
+    if (r.refus) { toast(r.refus); return; }
+    if (!r.eleves.length) {
+      appliquerNiveaux(state, r.restants); enregistrer(); rendre();
+      toast(`${libelleNiveauClasse(n)} retirée de la classe.`);
+      return;
+    }
+    ouvrirFeuille(`${teteFeuille(`${pluriel(r.eleves.length, "élève est", "élèves sont")} en ${esc(n)}. Vers quel niveau les passer ?`)}
+      <p class="aide">Leurs évaluations de ${esc(n)} sont gardées.</p>
+      <div class="pile">${r.restants.map(v => `<button class="bouton large" data-action="deplacer-niveau" data-de="${esc(n)}" data-vers="${esc(v)}">${esc(libelleNiveauClasse(v))}</button>`).join("")}
+        <button class="bouton secondaire large" data-action="fermer-feuille">Annuler</button></div>`);
+  },
+  // RD-9 : les élèves déplacés sont ceux du niveau dans l'état au moment du clic.
+  "deplacer-niveau": el => {
+    const de = el.dataset.de, vers = el.dataset.vers;
+    const r = decocherNiveau(state, de);
+    if (r.refus || !(state.classe.niveaux || []).includes(de) || !r.restants.includes(vers)) { fermerFeuille(); return; }
+    deplacerEtDecocher(state, de, vers);
+    enregistrer();
+    fermerFeuille();
+    rendre();
+    toast(`${pluriel(r.eleves.length, "élève passé", "élèves passés")} en ${vers}.`);
+  },
+  "classer": el => {
+    const e = state.eleves.find(x => x.id === el.dataset.id);
+    if (!e || !(state.classe.niveaux || []).includes(el.dataset.n)) return;
+    classerEleve(state, e.id, el.dataset.n);
+    enregistrer();
+    rendre();
+    toast(`${e.prenom} est en ${el.dataset.n}.`);
+  },
+  "ajout-niveau": el => {
+    ui.ajoutNiveau = el.dataset.n;
+    $$('#feuille [data-action="ajout-niveau"]').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.n === ui.ajoutNiveau)));
+  },
+  // Choix 36 : changer le niveau d'un élève, avec confirmation ; seul son niveau s'écrit (US-6.4).
+  "changer-niveau": async el => {
+    const e = state.eleves.find(x => x.id === el.dataset.id), n = el.dataset.n;
+    if (!e || !e.niveau || !(state.classe.niveaux || []).includes(n) || n === e.niveau) return;
+    const de = e.niveau;
+    const ok = await confirmer({ titre: `Passer ${e.prenom} en ${n} ?`, texte: `Ses évaluations de ${de} sont gardées.`, ok: "Changer de niveau" });
+    if (!ok) return;
+    const e2 = state.eleves.find(x => x.id === e.id);
+    if (!e2) { fermerFeuille(); return; }
+    classerEleve(state, e2.id, n);
+    enregistrer();
+    fermerFeuille();
+    rendre();
+    toast(`${e2.prenom} est en ${n}.`);
+  },
   "renommer-valider": el => {
     const e = state.eleves.find(x => x.id === el.dataset.id);
     const { prenom: v, erreur } = verifierPrenom($("#renommer-prenom").value.replace(/\s+/g, " "));
@@ -1667,8 +1835,6 @@ function installerEcouteurs() {
       $("#perso-sous-domaine").innerHTML = optionsSousDomaines(t.value, null);
     } else if (t.id === "reglage-nom" || t.id === "reglage-annee") {
       enregistrer(); // une écriture quand le champ est quitté, pas une par lettre (EG-6)
-    } else if (t.id === "reglage-niveau") {
-      if (NIVEAUX_CLASSE.some(n => n.id === t.value && n.dispo)) { state.classe.niveau = t.value; enregistrer(); rendre(); }
     }
   });
   document.addEventListener("input", e => {
@@ -1741,20 +1907,26 @@ function sauverPrefs() {
   try { localStorage.setItem("skools:theme", prefs.theme); } catch { /* navigation privée : thème non gardé */ }
 }
 
-// Petit programme inventé (DC-27) ; les vrais programmes arrivent en tranche 5.
-const PROGRAMME_URL = "programmes/gs-invente.json";
+// Programmes inventés, un par niveau (DC-27, DC-50) ; les vrais programmes arrivent en tranche 5.
+const PROGRAMME_URLS = { PS: "programmes/ps-invente.json", MS: "programmes/ms-invente.json", GS: "programmes/gs-invente.json" };
 const PROGRAMME_INTROUVABLE = "Programme introuvable. Recharge la page.";
-async function chargerProgramme() {
+async function chargerUnProgramme(url) {
   try {
-    const r = await fetch(PROGRAMME_URL, { cache: "no-cache" });
+    const r = await fetch(url, { cache: "no-cache" });
     if (!r.ok) throw new Error(`programme : ${r.status}`);
     const brut = await r.json();
-    PROG.meta = brut && brut.programme && typeof brut.programme === "object" ? brut.programme : {};
-    PROG.domaines = Array.isArray(brut && brut.domaines) ? brut.domaines : [];
-    PROG.erreur = PROG.domaines.length ? "" : PROGRAMME_INTROUVABLE;
+    const meta = brut && brut.programme && typeof brut.programme === "object" ? brut.programme : {};
+    const domaines = Array.isArray(brut && brut.domaines) ? brut.domaines : [];
+    return { meta, domaines, erreur: domaines.length ? "" : PROGRAMME_INTROUVABLE };
   } catch {
-    PROG.meta = {}; PROG.domaines = []; PROG.erreur = PROGRAMME_INTROUVABLE;
+    return { meta: {}, domaines: [], erreur: PROGRAMME_INTROUVABLE };
   }
+}
+// DC-51 : les trois fichiers partent ensemble ; un fichier absent ne gêne que l'écran de son niveau.
+async function chargerProgramme() {
+  const niveaux = Object.keys(PROGRAMME_URLS);
+  const lus = await Promise.all(niveaux.map(n => chargerUnProgramme(PROGRAMME_URLS[n])));
+  niveaux.forEach((n, i) => { PROGS[n] = lus[i]; });
 }
 
 let donnees = null;          // abonnements et écritures (donnees.js), le temps d'une connexion
@@ -1997,6 +2169,8 @@ export function arreterEcrans() {
   ui.pret = false;
   ui.sous = { eleves: null, programme: null, mois: null, reglages: null };
   ui.scroll = {}; ui.recherche = ""; ui.rechercheChoix = "";
+  ui.niveau = null; ui.choixNiveaux = new Set(); ui.ajoutNiveau = null;
+  CATS = {}; CAT = CATALOGUE_VIDE;   // DC-10 : les catalogues portent les compétences ajoutées de la classe
   state = etatDepuisDocs(null, []);
   base = copie(state);
   mailConnecte = "";

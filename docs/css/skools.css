@@ -306,6 +306,14 @@ textarea.champ { resize: vertical; }
 }
 .eleve-nom { font-family: var(--police-texte); font-weight: 700; font-size: 19px; line-height: 1.75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .eleve-nom .attente { font-weight: 400; font-size: 14px; color: var(--encre-douce); }
+/* Tranche 4 : niveau de l'élève, élèves « à classer », filtre à deux niveaux */
+.eleve-nom .sigle-niveau { font-family: var(--police-interface, inherit); font-weight: 700; font-size: 12px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--reglure); color: var(--encre-douce); }
+.liste-a-classer { list-style: none; margin: 0; padding: 0; }
+.eleve-a-classer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--reglure); }
+.eleve-a-classer:last-child { border-bottom: none; }
+.eleve-a-classer .ligne-boutons .bouton { flex: 0 0 auto; min-width: 64px; }
+.segments.deux { grid-template-columns: repeat(2, 1fr); }
+.case-niveau[aria-pressed="true"] { background: var(--encre); color: var(--feuille); }
 .eleve-compte { font-size: 14px; color: var(--encre-douce); font-variant-numeric: tabular-nums; }
 .eleve-compte b { color: var(--encre); }
 .eleve-ouvrir .barre { grid-column: 1 / -1; }

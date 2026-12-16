@@ -21,13 +21,13 @@ export function creerDonnees(db, uid) {
     if (op.doc === "classe") return ecrireChamps(refClasse, op.champs);
     const ref = doc(colEleves, op.id);
     if (op.supprimer) return deleteDoc(ref); // ses évaluations partent avec lui
-    if (op.creer) return setDoc(ref, { prenom: op.creer.prenom, creeLe: serverTimestamp() });
+    if (op.creer) return setDoc(ref, op.creer.niveau ? { prenom: op.creer.prenom, niveau: op.creer.niveau, creeLe: serverTimestamp() } : { prenom: op.creer.prenom, creeLe: serverTimestamp() });
     return ecrireChamps(ref, op.champs);
   }
 
   return {
     uid,
-    // Rappels : classe(données ou null, liaison), eleves([{ id, prenom, creeLe, evals, enAttente }], liaison), erreur(e).
+    // Rappels : classe(données ou null, liaison), eleves([{ id, prenom, niveau, creeLe, evals, enAttente }], liaison), erreur(e).
     // liaison = { serveur : l'envoi vient du serveur, attente : documents marqués en attente d'envoi (DC-37, plancher de N) }.
     suivre({ classe, eleves, erreur }) {
       arrets.push(onSnapshot(refClasse, { includeMetadataChanges: true },
@@ -39,7 +39,7 @@ export function creerDonnees(db, uid) {
           const t = data.creeLe;
           // DC-17 : création pas encore reçue par le serveur, l'élève est marqué « en attente d'envoi ».
           const enAttente = d.data().creeLe === null;
-          return { id: d.id, prenom: data.prenom, evals: data.evals, creeLe: t && typeof t.toMillis === "function" ? t.toMillis() : null, enAttente };
+          return { id: d.id, prenom: data.prenom, niveau: data.niveau, evals: data.evals, creeLe: t && typeof t.toMillis === "function" ? t.toMillis() : null, enAttente };
         }), { serveur: !qs.metadata.fromCache, attente: qs.docs.filter((d) => d.metadata.hasPendingWrites).length }), erreur));
     },
     // DC-37 : tenue quand tout ce qui attendait au moment de l'appel est arrivé au serveur.
