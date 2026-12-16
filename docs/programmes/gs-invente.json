@@ -1,7 +1,8 @@
 {
   "programme": {
     "titre": "Petit programme d'essai de Grande Section, inventé pour Skools",
-    "note": "Compétences écrites pour les essais de la tranche 2 (DC-27). Les vrais programmes de l'équipe arrivent en tranche 5."
+    "note": "Compétences écrites pour les essais de la tranche 2 (DC-27). Les vrais programmes de l'équipe arrivent en tranche 5.",
+    "niveau": "GS"
   },
   "domaines": [
     {

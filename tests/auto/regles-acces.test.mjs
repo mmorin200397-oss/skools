@@ -392,6 +392,61 @@ test("DC-25 : nombre d'entrées borné (1 000 évaluations, mois, textes et masq
   assert.strictEqual(await statut(chemin, [[["persos"], persos(201)]]), 403, "201 compétences ajoutées");
 });
 
+// ---------- Tranche 4 : niveaux de la classe et des élèves (DC-49) ----------
+let eleveNiveau; // élève de D créé avec un niveau
+test("US-6.1 : niveaux de la classe acceptés (1 à 3, parmi PS, MS, GS, sans doublon), le reste refusé", async () => {
+  assert.ok(classeNouvelle, "la classe de D n'existe pas");
+  const { chemin, jeton } = classeNouvelle;
+  const statut = async (v) => (await ecrireChamps(chemin, [[["niveaux"], v]], jeton)).statut;
+  assert.strictEqual(await statut(["GS"]), 200, "GS");
+  assert.strictEqual(await statut(["PS", "MS", "GS"]), 200, "PS, MS, GS");
+  assert.strictEqual(await statut(["MS", "GS"]), 200, "MS, GS");
+  for (const [v, quoi] of [[[], "liste vide"], [["PS", "MS", "GS", "GS"], "4 entrées"], [["GS", "GS"], "doublon"], [["CP"], "CP"],
+    [["gs"], "minuscules"], ["GS", "texte au lieu de liste"], [[3], "nombre dans la liste"], [{ GS: true }, "table"]]) {
+    assert.strictEqual(await statut(v), 403, quoi);
+  }
+  const f = await champsLus(chemin, jeton);
+  assert.deepStrictEqual(f.niveaux.arrayValue.values.map(x => x.stringValue), ["MS", "GS"], "la dernière valeur acceptée reste");
+});
+
+test("US-6.2 : un élève créé avec un niveau est accepté ; un niveau inconnu est refusé ; sans niveau, toujours accepté", async () => {
+  assert.ok(classeNouvelle, "la classe de D n'existe pas");
+  const { chemin, jeton } = classeNouvelle;
+  eleveNiveau = `${chemin}/eleves/niveau-${unique}`;
+  const r = await creer(eleveNiveau, { prenom: texte("Inès"), niveau: texte("MS") }, jeton);
+  assert.strictEqual(r.statut, 200, JSON.stringify(r.json));
+  assert.strictEqual((await creer(`${chemin}/eleves/cp-${unique}`, { prenom: texte("Léo"), niveau: texte("CP") }, jeton)).statut, 403, "CP à la création");
+  assert.strictEqual((await creer(`${chemin}/eleves/nombre-${unique}`, { prenom: texte("Léo"), niveau: { integerValue: "1" } }, jeton)).statut, 403, "nombre à la création");
+  const sans = `${chemin}/eleves/sans-niveau-${unique}`;
+  assert.strictEqual((await creer(sans, { prenom: texte("Noé") }, jeton)).statut, 200, "élève de la tranche 3, sans niveau");
+  assert.strictEqual((await ecrireChamps(sans, [[["prenom"], "Noé B."]], jeton)).statut, 200, "le renommer reste permis");
+});
+
+test("US-6.4 : changer le niveau d'un élève noté écrit le seul niveau ; ses évaluations restent ; un niveau inconnu est refusé", async () => {
+  assert.ok(eleveNote, "l'élève noté de D n'existe pas");
+  const { jeton } = classeNouvelle;
+  const avant = (await champsLus(eleveNote, jeton)).evals;
+  assert.ok(avant && Object.keys(avant.mapValue.fields ?? {}).length > 0, "l'élève a des évaluations");
+  assert.strictEqual((await ecrireChamps(eleveNote, [[["niveau"], "GS"]], jeton)).statut, 200, "GS");
+  assert.strictEqual((await ecrireChamps(eleveNote, [[["niveau"], "MS"]], jeton)).statut, 200, "passe en MS");
+  for (const [v, quoi] of [["CP", "CP"], ["", "vide"], [["MS"], "liste"], [2, "nombre"]]) {
+    assert.strictEqual((await ecrireChamps(eleveNote, [[["niveau"], v]], jeton)).statut, 403, quoi);
+  }
+  const apres = await champsLus(eleveNote, jeton);
+  assert.strictEqual(apres.niveau.stringValue, "MS");
+  assert.deepStrictEqual(apres.evals, avant, "les évaluations n'ont pas bougé");
+});
+
+for (const [qui, jeton] of [["B", () => B.jeton], ["un visiteur non connecté", () => null]]) {
+  test(`US-3.2 : ${qui} ne lit ni n'écrit les niveaux chez D (403)`, async () => {
+    assert.ok(classeNouvelle && eleveNiveau, "les documents de D n'existent pas");
+    assert.strictEqual((await lire(eleveNiveau, jeton())).statut, 403, "lecture d'un élève avec niveau");
+    assert.strictEqual((await ecrireChamps(classeNouvelle.chemin, [[["niveaux"], ["PS"]]], jeton())).statut, 403, "écriture des niveaux de la classe");
+    assert.strictEqual((await ecrireChamps(eleveNiveau, [[["niveau"], "GS"]], jeton())).statut, 403, "écriture du niveau d'un élève");
+    assert.strictEqual((await creer(`${classeNouvelle.chemin}/eleves/intrus-${unique}`, { prenom: texte("Intrus"), niveau: texte("GS") }, jeton())).statut, 403, "création d'un élève");
+  });
+}
+
 for (const [qui, jeton] of [["B", () => B.jeton], ["un visiteur non connecté", () => null]]) {
   test(`US-3.2 : ${qui} ne lit ni n'écrit les nouveaux champs chez D (403)`, async () => {
     assert.ok(classeNouvelle && eleveNote, "les documents de D n'existent pas");

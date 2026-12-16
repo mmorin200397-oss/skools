@@ -1,0 +1,40 @@
+{
+  "programme": {
+    "titre": "Petit programme d'essai de Moyenne Section, inventé pour Skools",
+    "note": "Compétences écrites pour les essais de la tranche 4 (DC-50). Les vrais programmes de l'équipe arrivent en tranche 5.",
+    "niveau": "MS"
+  },
+  "domaines": [
+    {
+      "id": "ms-langage",
+      "nom": "Parler, écouter, découvrir l'écrit",
+      "court": "Langage",
+      "sousDomaines": [
+        {
+          "id": "ms-langage-oral",
+          "nom": "À l'oral",
+          "competences": [
+            { "id": "ms-langage-001", "libelle": "Expliquer à un camarade la règle d'un jeu simple", "periodes": [2] },
+            { "id": "ms-langage-002", "libelle": "Chanter une chanson avec le groupe", "periodes": [1, 2, 3, 4, 5] }
+          ]
+        },
+        {
+          "id": "ms-langage-ecrit",
+          "nom": "Vers l'écrit",
+          "competences": [
+            { "id": "ms-langage-003", "libelle": "Retrouver la première lettre de son prénom", "periodes": [3], "exemple": "L'élève montre la lettre sur l'affiche de l'alphabet de la classe." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ms-corps",
+      "nom": "Bouger et s'exprimer avec son corps",
+      "court": "Corps",
+      "competences": [
+        { "id": "ms-corps-001", "libelle": "Sauter à pieds joints dans trois cerceaux", "periodes": [1] },
+        { "id": "ms-corps-002", "libelle": "Rouler un ballon vers un camarade", "periodes": [4] }
+      ]
+    }
+  ]
+}

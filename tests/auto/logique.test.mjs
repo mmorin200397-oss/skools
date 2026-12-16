@@ -89,7 +89,8 @@ test("DC-22 : une classe et des élèves de la tranche 1 se lisent sans perte, �
   assert.deepStrictEqual(etat.persos, []);
   assert.deepStrictEqual(etat.modifs, {});
   assert.deepStrictEqual(etat.masquees, []);
-  assert.strictEqual(etat.classe.niveau, "GS");
+  // Tranche 4 (DC-47, RD-7) : la classe d'avant n'a pas de niveaux (écran du choix 29), plus « GS » par défaut.
+  assert.strictEqual(etat.classe.niveaux, null);
 });
 
 test("DC-22 : un élève en attente d'envoi (date vide) passe après ceux de même prénom", () => {
@@ -108,7 +109,8 @@ test("DC-22 : une classe absente ou des champs abîmés sont ignorés sans plant
   assert.deepStrictEqual(etat.evals, { b: { "gs-x-001": { n: "", d: "", h: [] } } });
   const abime = etatDepuisDocs({ planning: [1], persos: ["x"], modifs: "x", masquees: { a: 1 }, classe: 4 }, []);
   assert.deepStrictEqual([abime.planning, abime.persos, abime.modifs, abime.masquees], [{}, [], {}, []]);
-  assert.strictEqual(abime.classe.nom, "Grande section");
+  // Tranche 4 (choix 37, RD-8) : le nom par défaut est calculé à l'affichage, l'état garde un nom vide.
+  assert.strictEqual(abime.classe.nom, "");
 });
 
 test("DC-22 : réglages lus (mois, textes, compétences masquées) et compétences ajoutées rangées par identifiant", () => {
@@ -131,7 +133,7 @@ test("DC-22 : réglages lus (mois, textes, compétences masquées) et compétenc
   assert.deepStrictEqual(etat.persos.map(p => p.id), ["p_mabc1", "p_mabc2"]);
   assert.deepStrictEqual(etat.persos[0], {
     id: "p_mabc1", domaineId: "d1", sousDomaineId: "s1", libelle: "Première ajoutée", court: "Première ajoutée",
-    exemple: "Un exemple", niveaux: ["GS"],
+    exemple: "Un exemple", niveau: "GS", // tranche 4 : un seul niveau, lu dans l'identifiant (choix 30 et 38)
   });
 });
 
@@ -237,7 +239,7 @@ test("DC-33 : réafficher une compétence masquée retire son id, seul ou avec l
 
 test("DC-23 : une compétence ajoutée s'écrit seule, sans le texte court ni le niveau calculés à la lecture", () => {
   const apres = base();
-  apres.persos = [...apres.persos, { id: "p_2", domaineId: "d2", sousDomaineId: "s2", libelle: "Nouvelle", court: "Nouvelle", exemple: "Ex", niveaux: ["GS"] }];
+  apres.persos = [...apres.persos, { id: "p_2", domaineId: "d2", sousDomaineId: "s2", libelle: "Nouvelle", court: "Nouvelle", exemple: "Ex", niveau: "GS" }];
   apres.planning.p_2 = [11];
   assert.deepStrictEqual(ecrituresEntre(base(), apres), [{ doc: "classe", champs: [
     { chemin: ["planning", "p_2"], valeur: [11] },

@@ -1,0 +1,20 @@
+{
+  "_note": "Identifiants des compétences de docs/programmes/gs-invente.json au commit 0e77c06 (fin de la tranche 3), figés pour la tranche 4 (DC-57, RD-6) : ils ne se renumérotent jamais.",
+  "ids": [
+    "gs-langage-001",
+    "gs-langage-002",
+    "gs-langage-003",
+    "gs-langage-004",
+    "gs-langage-005",
+    "gs-langage-006",
+    "gs-nombres-001",
+    "gs-nombres-002",
+    "gs-nombres-003",
+    "gs-nombres-004",
+    "gs-nombres-005",
+    "gs-corps-001",
+    "gs-corps-002",
+    "gs-corps-003",
+    "gs-corps-004"
+  ]
+}

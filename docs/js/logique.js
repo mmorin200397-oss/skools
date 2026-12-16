@@ -137,32 +137,155 @@ function normaliserPlanning(x) {
   }
   return out;
 }
-function normaliserPersos(x, niveau) {
+// Choix 38 : l'identifiant d'une compétence ajoutée commence par son heure de création, après son préfixe.
+const PREFIXE_PERSO = /^(?:(?:ps|ms|gs)-perso-|perso_)/;
+const clePerso = id => [id.replace(PREFIXE_PERSO, ""), id];
+function comparerPersos([a], [b]) {
+  const [ha, ia] = clePerso(a), [hb, ib] = clePerso(b);
+  if (ha !== hb) return ha < hb ? -1 : 1;
+  return ia < ib ? -1 : ia > ib ? 1 : 0;
+}
+function normaliserPersos(x) {
   if (!estTable(x)) return [];
   return Object.entries(x)
     .filter(([, p]) => p && typeof p === "object" && typeof p.libelle === "string" && p.libelle.trim())
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) // l'identifiant commence par l'heure de création
+    .sort(comparerPersos)
     .map(([id, p]) => ({
       id, domaineId: String(p.domaineId ?? ""), sousDomaineId: p.sousDomaineId ? String(p.sousDomaineId) : null,
       libelle: p.libelle.slice(0, 400), court: couper(p.libelle),
       exemple: typeof p.exemple === "string" ? p.exemple.slice(0, 1500) : "",
-      niveaux: [niveau],
+      niveau: niveauPerso(id),
     }));
+}
+
+/* ---------- Tranche 4 : niveaux de la classe et des élèves (DC-47, DC-48) ---------- */
+// Liste fixe : les sigles et libellés affichés viennent d'ici, jamais de la base (DC-52).
+export const NIVEAUX_CLASSE = [
+  { id: "PS", libelle: "Petite section" },
+  { id: "MS", libelle: "Moyenne section" },
+  { id: "GS", libelle: "Grande section" },
+];
+const IDS_CLASSE = NIVEAUX_CLASSE.map(n => n.id);
+const niveauConnu = x => IDS_CLASSE.includes(x);
+// Niveaux de la classe, dans l'ordre PS, MS, GS ; null : la classe n'a pas de niveaux (écran du choix 29).
+export function normaliserNiveaux(x) {
+  if (!Array.isArray(x)) return null;
+  const n = IDS_CLASSE.filter(id => x.includes(id));
+  return n.length ? n : null;
+}
+// Choix 32 : le niveau en ligne s'il est dans la classe ; sinon le seul niveau de la classe ; sinon null (« à classer »).
+export function niveauEleve(enLigne, niveaux) {
+  if (!niveaux) return null;
+  if (niveaux.includes(enLigne)) return enLigne;
+  return niveaux.length === 1 ? niveaux[0] : null;
+}
+// Choix 30 et 38 : le niveau d'une compétence ajoutée se lit dans son identifiant ; un ancien perso_ est en GS.
+export function niveauPerso(id) {
+  const m = /^(ps|ms|gs)-perso-/.exec(String(id));
+  return m ? m[1].toUpperCase() : "GS";
+}
+export const prefixePerso = niveau => String(niveau).toLowerCase() + "-perso-";
+// Choix 37 : à l'affichage seulement.
+export function nomClasseParDefaut(niveaux) {
+  if (!niveaux || !niveaux.length) return "Ma classe";
+  return niveaux.length === 1 ? NIVEAUX_CLASSE.find(n => n.id === niveaux[0]).libelle : niveaux.join("-");
+}
+// Élèves d'un écran filtré par niveau : jamais un élève d'un autre niveau ni un « à classer ».
+export const elevesDuNiveau = (eleves, niveau) => eleves.filter(e => e.niveau === niveau);
+
+// Gestes de niveau (DC-48) : ils changent l'état en place, comme les autres gestes, puis ecrituresEntre en tire les écritures.
+export function appliquerNiveaux(etat, niveaux) {
+  etat.classe.niveaux = normaliserNiveaux(niveaux);
+  for (const e of etat.eleves) e.niveau = niveauEleve(e.niveauEnLigne, etat.classe.niveaux);
+  return etat;
+}
+export function classerEleve(etat, id, niveau) {
+  const e = etat.eleves.find(x => x.id === id);
+  if (e && niveauConnu(niveau)) { e.niveauEnLigne = niveau; e.niveau = niveauEleve(niveau, etat.classe.niveaux); }
+  return etat;
+}
+// Choix 31 : refus pour le dernier niveau ; sinon les élèves à déplacer et les niveaux qui restent.
+export function decocherNiveau(etat, niveau) {
+  const niveaux = etat.classe.niveaux || [];
+  const restants = niveaux.filter(n => n !== niveau);
+  if (!restants.length) return { refus: "Ta classe a au moins un niveau." };
+  return { eleves: elevesDuNiveau(etat.eleves, niveau).map(e => e.id), restants };
+}
+export function deplacerEtDecocher(etat, niveau, vers) {
+  for (const e of elevesDuNiveau(etat.eleves, niveau)) e.niveauEnLigne = vers;
+  return appliquerNiveaux(etat, (etat.classe.niveaux || []).filter(n => n !== niveau));
+}
+
+// DC-50 : défauts d'un fichier de programme (liste vide : bien formé). La page, elle, reste tolérante (DC-27).
+const MOT = /^[a-z]+$/;
+export function verifierProgramme(brut, niveau) {
+  const defauts = [];
+  if (!estTable(brut) || !estTable(brut.programme)) return ["en-tête « programme » absent"];
+  const p = brut.programme;
+  if (typeof p.titre !== "string" || !p.titre.trim()) defauts.push("titre du programme absent");
+  if (p.niveau !== niveau) defauts.push(`niveau de l'en-tête « ${p.niveau} » au lieu de « ${niveau} »`);
+  if (!Array.isArray(brut.domaines) || !brut.domaines.length) return [...defauts, "aucun domaine"];
+  const niv = String(niveau).toLowerCase() + "-";
+  const vus = new Set();
+  const unique = (id) => { if (vus.has(id)) defauts.push(`identifiant en double : ${id}`); vus.add(id); };
+  const texte = x => typeof x === "string" && x.trim() !== "";
+  const suffixe = (id, debut) => (id.startsWith(debut) ? id.slice(debut.length) : null);
+  const periodesValides = ps => Array.isArray(ps) && ps.length > 0 && new Set(ps).size === ps.length
+    && ps.every(x => Number.isInteger(x) && x >= 1 && x <= 5);
+  const verifierComp = (c, domId) => {
+    if (!estTable(c)) { defauts.push(`compétence mal formée dans ${domId}`); return; }
+    const id = String(c.id);
+    if (!/^\d{3}$/.test(suffixe(id, domId + "-") ?? "")) defauts.push(`identifiant de compétence mal formé : ${id} (attendu ${domId}-NNN)`);
+    unique(id);
+    if (!texte(c.libelle)) defauts.push(`libellé vide : ${id}`);
+    if (c.exemple !== undefined && typeof c.exemple !== "string") defauts.push(`exemple mal formé : ${id}`);
+    if (c.periodes !== undefined && !periodesValides(c.periodes)) defauts.push(`période hors de 1 à 5 : ${id}`);
+  };
+  for (const d of brut.domaines) {
+    if (!estTable(d)) { defauts.push("domaine mal formé"); continue; }
+    const domId = String(d.id);
+    const mot = suffixe(domId, niv);
+    if (mot === null || !MOT.test(mot)) defauts.push(`identifiant de domaine mal formé : ${domId} (attendu ${niv}mot, en minuscules)`);
+    else if (mot === "perso") defauts.push(`mot réservé aux compétences ajoutées : ${domId}`);
+    unique(domId);
+    if (!texte(d.nom)) defauts.push(`nom absent : ${domId}`);
+    if (!texte(d.court)) defauts.push(`nom court absent : ${domId}`);
+    let n = 0;
+    if (d.competences !== undefined) {
+      if (!Array.isArray(d.competences)) defauts.push(`compétences mal formées : ${domId}`);
+      else for (const c of d.competences) { verifierComp(c, domId); n++; }
+    }
+    if (d.sousDomaines !== undefined) {
+      if (!Array.isArray(d.sousDomaines)) defauts.push(`sous-domaines mal formés : ${domId}`);
+      else for (const s of d.sousDomaines) {
+        if (!estTable(s)) { defauts.push(`sous-domaine mal formé dans ${domId}`); continue; }
+        const sId = String(s.id);
+        if (!MOT.test(suffixe(sId, domId + "-") ?? "")) defauts.push(`identifiant de sous-domaine mal formé : ${sId} (attendu ${domId}-mot)`);
+        unique(sId);
+        if (!texte(s.nom)) defauts.push(`nom absent : ${sId}`);
+        if (!Array.isArray(s.competences)) { defauts.push(`compétences mal formées : ${sId}`); continue; }
+        for (const c of s.competences) { verifierComp(c, domId); n++; }
+      }
+    }
+    if (!n) defauts.push(`domaine sans compétence : ${domId}`);
+  }
+  return defauts;
 }
 
 /* classe : données du document instits/{uid} (ou null) ; eleves : [{ id, prenom, creeLe (ms ou null), evals }].
    Rend l'état que les écrans de l'ancienne version savent afficher. Un champ manquant ou abîmé est ignoré. */
-export function etatDepuisDocs(classe, eleves, { niveau = "GS", annee = anneeParDefaut() } = {}) {
+export function etatDepuisDocs(classe, eleves, { annee = anneeParDefaut() } = {}) {
   const doc = estTable(classe) ? classe : {};
   const c = estTable(doc.classe) ? doc.classe : {};
+  const niveaux = normaliserNiveaux(doc.niveaux);
   const etat = {
     v: 1,
     classe: {
-      nom: typeof c.nom === "string" ? c.nom.slice(0, 80) : "Grande section",
+      nom: typeof c.nom === "string" ? c.nom.slice(0, 80) : "", // choix 37 : le nom par défaut est calculé à l'affichage
       annee: typeof c.annee === "string" ? c.annee.slice(0, 20) : annee,
-      niveau,
+      niveaux,
     },
-    eleves: [], planning: normaliserPlanning(doc.planning), persos: normaliserPersos(doc.persos, niveau),
+    eleves: [], planning: normaliserPlanning(doc.planning), persos: normaliserPersos(doc.persos),
     modifs: normaliserModifs(doc.modifs), masquees: normaliserMasquees(doc.masquees), evals: {},
   };
   // Choix 19 : par prénom (sans casse ni accent), puis date de création ; un élève en attente d'envoi (date vide) en dernier.
@@ -172,7 +295,8 @@ export function etatDepuisDocs(classe, eleves, { niveau = "GS", annee = anneePar
     .map(e => ({ ...e, prenom: String(e.prenom ?? "").slice(0, 60) || "Sans prénom" }))
     .sort((a, b) => a.prenom.localeCompare(b.prenom, "fr", { sensitivity: "base" }) || date(a) - date(b) || (a.id < b.id ? -1 : 1));
   for (const e of tries) {
-    etat.eleves.push({ id: e.id, prenom: e.prenom });
+    const niveauEnLigne = niveauConnu(e.niveau) ? e.niveau : null;
+    etat.eleves.push({ id: e.id, prenom: e.prenom, niveau: niveauEleve(niveauEnLigne, niveaux), niveauEnLigne });
     const ev = normaliserEvalsEleve(e.evals);
     if (Object.keys(ev).length) etat.evals[e.id] = ev;
   }
@@ -233,6 +357,8 @@ export function ecrituresEntre(avant, apres) {
   for (const k of ["nom", "annee"]) {
     if (avant.classe[k] !== apres.classe[k]) champs.push({ chemin: ["classe", k], valeur: apres.classe[k] });
   }
+  // DC-48 : la liste des niveaux s'écrit en entier ; « pas de niveaux » ne s'écrit jamais.
+  if (apres.classe.niveaux && !egal(avant.classe.niveaux, apres.classe.niveaux)) champs.push({ chemin: ["niveaux"], valeur: apres.classe.niveaux });
   const ajoutees = apres.masquees.filter(id => !avant.masquees.includes(id));
   const retirees = avant.masquees.filter(id => !apres.masquees.includes(id));
   if (ajoutees.length) champs.push({ chemin: ["masquees"], ajouter: ajoutees });
@@ -251,8 +377,12 @@ export function ecrituresEntre(avant, apres) {
     const a = avantParId.get(id), b = apresParId.get(id);
     if (!b) { ops.push({ doc: "eleve", id, supprimer: true }); continue; }
     const ch = [];
-    if (!a) ops.push({ doc: "eleve", id, creer: { prenom: b.prenom } });
-    else if (a.prenom !== b.prenom) ch.push({ chemin: ["prenom"], valeur: b.prenom });
+    if (!a) ops.push({ doc: "eleve", id, creer: b.niveauEnLigne ? { prenom: b.prenom, niveau: b.niveauEnLigne } : { prenom: b.prenom } });
+    else {
+      if (a.prenom !== b.prenom) ch.push({ chemin: ["prenom"], valeur: b.prenom });
+      // DC-48 : le niveau ne s'écrit que par un geste qui le fixe (niveauEnLigne), jamais parce que la lecture a changé.
+      if (b.niveauEnLigne && a.niveauEnLigne !== b.niveauEnLigne) ch.push({ chemin: ["niveau"], valeur: b.niveauEnLigne });
+    }
     diffTable(a ? avant.evals[id] || {} : {}, apres.evals[id] || {}, "evals", ch);
     if (ch.length) ops.push({ doc: "eleve", id, champs: ch });
   }

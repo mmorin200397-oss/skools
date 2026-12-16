@@ -19,11 +19,21 @@ service cloud.firestore {
       return !(cle in d) || (d[cle] is map && d[cle].size() <= max);
     }
 
-    // Classe : { creeLe, classe: { nom, annee }, planning, persos, modifs, masquees } (DC-22, DC-25).
+    // Niveau de classe : un des trois sigles (tranche 4, DC-49).
+    function niveauValide(n) {
+      return n is string && n in ['PS', 'MS', 'GS'];
+    }
+
+    // Classe : { creeLe, classe: { nom, annee }, niveaux, planning, persos, modifs, masquees } (DC-22, DC-25, DC-49).
     // Chaque champ facultatif est testé par « in » avant d'être lu : un document de la tranche 1 ({ creeLe }) reste valide.
     function classeValide() {
       let d = request.resource.data;
-      return d.keys().hasOnly(['creeLe', 'classe', 'planning', 'persos', 'modifs', 'masquees'])
+      return d.keys().hasOnly(['creeLe', 'classe', 'niveaux', 'planning', 'persos', 'modifs', 'masquees'])
+        // niveaux : 1 à 3 sigles connus, sans doublon ; l'ordre est tenu par la page (DC-49).
+        && (!('niveaux' in d) || (d.niveaux is list
+          && d.niveaux.size() >= 1 && d.niveaux.size() <= 3
+          && d.niveaux.hasOnly(['PS', 'MS', 'GS'])
+          && d.niveaux.toSet().size() == d.niveaux.size()))
         && (!('classe' in d) || (d.classe is map
           && d.classe.keys().hasOnly(['nom', 'annee'])
           && texteFacultatif(d.classe, 'nom', 80)
@@ -34,11 +44,13 @@ service cloud.firestore {
         && (!('masquees' in d) || (d.masquees is list && d.masquees.size() <= 1000));
     }
 
-    // Élève : { prenom, creeLe, evals }. Prénom obligatoire, pas fait que d'espaces, 40 caractères au plus.
+    // Élève : { prenom, creeLe, niveau, evals }. Prénom obligatoire, pas fait que d'espaces, 40 caractères au plus.
+    // niveau facultatif (élève d'avant la tranche 4) ; « parmi ceux de la classe » est tenu par la page (DC-49).
     // evals : 1 000 entrées au plus (deux niveaux de programme après un changement de niveau, US-6.4).
     function eleveValide() {
       let d = request.resource.data;
-      return d.keys().hasOnly(['prenom', 'creeLe', 'evals'])
+      return d.keys().hasOnly(['prenom', 'creeLe', 'niveau', 'evals'])
+        && (!('niveau' in d) || niveauValide(d.niveau))
         && d.prenom is string
         && d.prenom.trim().size() > 0
         && d.prenom.size() <= 40

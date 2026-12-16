@@ -1,0 +1,23 @@
+{
+  "_note": "Forme des données en ligne des tranches 2 et 3, figée pour la tranche 4 (DC-47) : sans niveau de classe, d'élève ni de compétence ajoutée. Données inventées.",
+  "classe": {
+    "creeLe": "2026-12-16T08:00:00Z",
+    "classe": { "nom": "Les Hiboux", "annee": "2026-2027" },
+    "planning": { "gs-langage-001": [9], "gs-nombres-003": [] },
+    "persos": {
+      "perso_m4k2a1": { "domaineId": "gs-langage", "sousDomaineId": "gs-langage-oral", "libelle": "Dire une devinette au groupe", "exemple": "" }
+    },
+    "modifs": { "gs-corps-001": { "libelle": "Lancer un sac dans un cerceau" } },
+    "masquees": ["gs-corps-003"]
+  },
+  "eleves": [
+    {
+      "id": "k2Lm9QeT4vXa1BcD7fGh", "prenom": "Zoé", "creeLe": "2026-12-16T08:05:00Z",
+      "evals": {
+        "gs-langage-001": { "n": "acquis", "d": "2026-12-10", "h": [{ "n": "entrainement", "d": "2026-11-20" }] },
+        "perso_m4k2a1": { "n": "mieux", "d": "2026-12-12", "h": [] }
+      }
+    },
+    { "id": "mN1bV2cX3zL4kJ5hG6fD", "prenom": "Arthur", "creeLe": "2026-12-16T08:07:00Z" }
+  ]
+}

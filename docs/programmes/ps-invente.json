@@ -1,0 +1,28 @@
+{
+  "programme": {
+    "titre": "Petit programme d'essai de Petite Section, inventé pour Skools",
+    "note": "Compétences écrites pour les essais de la tranche 4 (DC-50). Les vrais programmes de l'équipe arrivent en tranche 5.",
+    "niveau": "PS"
+  },
+  "domaines": [
+    {
+      "id": "ps-langage",
+      "nom": "Parler, écouter, découvrir l'écrit",
+      "court": "Langage",
+      "competences": [
+        { "id": "ps-langage-001", "libelle": "Dire bonjour à l'adulte en arrivant le matin", "periodes": [1] },
+        { "id": "ps-langage-002", "libelle": "Nommer trois objets de la classe", "periodes": [2, 3] },
+        { "id": "ps-langage-003", "libelle": "Écouter une histoire courte jusqu'au bout", "periodes": [1, 2, 3, 4, 5], "exemple": "Au coin regroupement, l'élève reste assis pendant l'album du jour." }
+      ]
+    },
+    {
+      "id": "ps-nombres",
+      "nom": "Nombres, formes et grandeurs",
+      "court": "Nombres",
+      "competences": [
+        { "id": "ps-nombres-001", "libelle": "Donner un jeton quand on lui en demande un", "periodes": [2] },
+        { "id": "ps-nombres-002", "libelle": "Ranger des cubes par couleur", "periodes": [4, 5] }
+      ]
+    }
+  ]
+}
