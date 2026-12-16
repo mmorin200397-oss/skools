@@ -10,3 +10,7 @@ _local/
 node_modules/
 # Données de test jetables
 tests/donnees-*/
+# Journaux et cache de firebase-tools (peuvent contenir des détails du compte)
+firebase-debug.log
+*-debug.log
+.firebase/

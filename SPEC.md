@@ -131,3 +131,5 @@ Validés par l'utilisateur le 2026-12-16 (QCM), comme la localisation des compte
 13. **Interface** : celle d'aujourd'hui (onglets Élèves, Programme, Mois, Réglages), plus l'écran de connexion et la page « Tes données ».
 14. **Format des programmes** : le JSON d'aujourd'hui (domaines, sous-domaines, compétences, exemple et périodes en option), plus le niveau ; identifiants du type `gs-langage-001`.
 15. **Hébergement** : les pages de l'appli dans `docs/`, publiées par GitHub Pages depuis un dépôt public, sans donnée ni secret.
+16. **Abus** (validé le 2026-12-16) : avec l'inscription libre, un inconnu peut épuiser le quota gratuit du jour en écrivant dans sa propre classe ; risque accepté, avec plafonds dans les règles (champs connus seulement, textes bornés) pour que le stockage ne puisse pas être rempli (DC-20).
+17. **Mot de passe** (validé le 2026-12-16) : 8 caractères au moins, imposé aussi par Firebase (règle de mot de passe en mode « Exiger », réglée dans la console de chaque projet).

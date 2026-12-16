@@ -9,6 +9,12 @@ Appli web installable (PWA) de suivi des compétences en maternelle (PS, MS, GS)
 - Comptes et données : Firebase, offre gratuite Spark (sans moyen de paiement), base Firestore à Paris. Règles d'accès dans `firebase/`.
 - Ports locaux : 3231 recette, 3232 développement, 3233 tests automatiques.
 
+## Vérification
+- Toute la suite, après chaque changement des règles d'accès ou du code : envoyer les règles sur le projet de **dev** puis lancer les tests (PowerShell) :
+  `firebase.cmd deploy --only firestore:rules --project skools-dev-bf09c; if ($?) { node --test --experimental-test-coverage tests/auto/ }`
+- Le test `tests/auto/regles-acces.test.mjs` crée puis supprime des comptes inventés (`@example.com`) sur le projet de dev, avec l'accord de l'utilisateur (2026-12-16). Il refuse de tourner sur un autre projet.
+- Serveur local de dev : `python -m http.server 3232 --bind 127.0.0.1 --directory docs` (configuration `skools-dev` de `.claude/launch.json`).
+
 ## Règles absolues
 - **Vraies données** : le projet Firebase réel n'est jamais utilisé pour tester. Tests et dev : projet Firebase de dev, comptes et élèves inventés.
 - **Dépôt public** : aucun secret (`.env`, exclu de Git), aucune donnée d'élève, et jamais l'ancien programme GS repris d'un blog (il reste dans `ancienne-version/`, hors Git). Un test automatique le vérifie.

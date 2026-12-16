@@ -1,0 +1,40 @@
+rules_version = '2';
+// Skools : règles d'accès de la base (DC-12, DC-20). Tout ce qui n'est pas permis ici est refusé.
+// Chaque collection a ses propres règles et son test (tests/auto/regles-acces.test.mjs).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function estProprietaire(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Élève : { prenom, creeLe }. Prénom obligatoire, pas fait que d'espaces, 40 caractères au plus.
+    function eleveValide() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['prenom', 'creeLe'])
+        && d.prenom is string
+        && d.prenom.trim().size() > 0
+        && d.prenom.size() <= 40;
+    }
+
+    // Classe d'une instit : { creeLe }. Seule l'instit elle-même y a accès.
+    match /instits/{uid} {
+      allow get, list, delete: if estProprietaire(uid);
+      allow create: if estProprietaire(uid)
+        && request.resource.data.keys().hasOnly(['creeLe'])
+        && request.resource.data.creeLe == request.time;
+      allow update: if estProprietaire(uid)
+        && request.resource.data.keys().hasOnly(['creeLe'])
+        && request.resource.data.creeLe == resource.data.creeLe;
+
+      // Un document par élève.
+      match /eleves/{eleveId} {
+        allow get, list, delete: if estProprietaire(uid);
+        allow create: if estProprietaire(uid) && eleveValide()
+          && request.resource.data.creeLe == request.time;
+        allow update: if estProprietaire(uid) && eleveValide()
+          && request.resource.data.creeLe == resource.data.creeLe;
+      }
+    }
+  }
+}
