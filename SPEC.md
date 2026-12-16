@@ -45,7 +45,7 @@ Critères d'acceptation :
 Critères d'acceptation :
 - [ ] Une instit ne voit que les élèves créés avec son compte.
 - [ ] Test automatique sur le projet de développement, avec deux comptes inventés A et B : B et un visiteur non connecté lisent zéro donnée de A et ne peuvent rien écrire, modifier ni supprimer chez A.
-- [ ] Un élève a un prénom (obligatoire, 40 caractères au plus) et un niveau. L'appli ne demande ni nom de famille ni date de naissance.
+- [ ] Un élève a un prénom (obligatoire, 40 caractères au plus ; un émoji compte pour 2) et un niveau. L'appli ne demande ni nom de famille ni date de naissance.
 
 ## US-4 : Retrouver ma classe sur tous mes appareils
 **En tant qu'**instit, **je veux** la même classe sur mon téléphone, ma tablette et mon ordinateur, **afin de** noter là où je suis et de ne rien perdre si un appareil casse.

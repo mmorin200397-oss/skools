@@ -73,7 +73,7 @@ Boîte noire sur 127.0.0.1:3232, projet de dev, Edge sans fenêtre (`playwright-
 | US-3.3 : `Zoé-Léa Ñ 😀`, prénom piégé `<img …>` | OK | affichés tels quels, aucune balise créée, aucune alerte, après rechargement aussi |
 | US-3.3 : ni nom ni date de naissance | OK | un seul champ « Prénom de l'élève » |
 
-- **ANO** : aucune. Non joué : double clic sur « Ajouter », mot de passe vide.
+- **ANO** : aucune. Double clic sur « Ajouter » (non joué par le testeur), rejoué par le développeur dans le volet navigateur, compte A : un seul « Doublon » ajouté, toujours un seul après rechargement. Non joué : mot de passe vide.
 - **Réserve du testeur levée** (règles déployées = fichier du dépôt) : `firebase.cmd deploy` répond « latest version of firebase/firestore.rules already up to date », puis toute la suite : 31 sur 31, couverture de `logique.js` 100 % des lignes.
-- **OBS** : choix 1 (écran « Ma classe » vide), 2 (déconnexion provisoire : mail et prénoms disparus, stockage d'authentification vide) et 3 (messages tous en français) validés. OBS-4 : un émoji compte pour 2 caractères, non écrit dans la spec, soumis à l'utilisateur. Mineur : `/favicon.ico` en 404, les icônes arrivent en tranche 7.
+- **OBS** : choix 1 (écran « Ma classe » vide), 2 (déconnexion provisoire : mail et prénoms disparus, stockage d'authentification vide) et 3 (messages tous en français) validés. OBS-4 : un émoji compte pour 2 caractères ; tranché par l'utilisateur le 2026-12-16 : gardé et écrit dans la spec (US-3.3). Mineur : `/favicon.ico` en 404, les icônes arrivent en tranche 7.
 - **Nettoyage** : les 2 comptes du testeur (`skools-testeur-…@example.com`), leurs élèves et leur classe supprimés du projet de dev.
