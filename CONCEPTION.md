@@ -83,7 +83,7 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     - le navigateur se dit hors ligne (`navigator.onLine` faux) ;
     - les abonnements ne sont plus à jour après l'avoir été (Firestore en décide après un échec de connexion) ;
     - ils ne l'ont jamais été 4 s après le démarrage des écrans, juste après la connexion (horloge de RD-7) : c'est le wifi d'école sans internet, où le navigateur se croit en ligne.
-  - **Textes** (choix 25, à valider) :
+  - **Textes** (choix 25, validé le 2026-12-16) :
     - « Connexion… » avant la classe, ou pendant ces 4 premières secondes ;
     - hors ligne : « Hors ligne : N modifications en attente » (au singulier, « 1 modification »), ou « Hors ligne : aucune modification en attente » ;
     - en ligne : « Enregistrement… » tant que N > 0, sinon « Tout est enregistré en ligne », avec la coche.
@@ -94,7 +94,7 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     - **plancher** : le nombre de documents que Firestore marque en attente (`hasPendingWrites`).
   - **Limite acceptée** : deux onglets hors ligne en même temps peuvent écraser le report l'un de l'autre, et N peut alors être trop petit après réouverture. Il n'est jamais 0 à tort, sauf pour une suppression d'élève en attente quand le report a été écrasé : un document supprimé ne porte plus de marque.
 - **DC-38 (tranche 3) Déconnexion qui efface le cache** (DC-10 provisoire, choix 10, RD-3).
-  - **Confirmation** : s'il reste des écritures en attente (N > 0), elle dit « N modifications ne sont pas encore enregistrées en ligne. Si tu te déconnectes maintenant, elles seront perdues. », avec « Se déconnecter quand même » et « Annuler » (choix 24, à valider). N est celui du compte connecté.
+  - **Confirmation** : s'il reste des écritures en attente (N > 0), elle dit « N modifications ne sont pas encore enregistrées en ligne. Si tu te déconnectes maintenant, elles seront perdues. », avec « Se déconnecter quand même » et « Annuler » (choix 24, validé le 2026-12-16). N est celui du compte connecté.
   - **Ordre exact** :
     1. `skools:effacer` est posé ;
     2. les écrans s'arrêtent, puis `terminate` ;
@@ -108,8 +108,8 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     - Puis l'effacement est réessayé avant toute connexion, Firestore n'étant pas encore démarré.
     - S'il échoue encore, l'écran de connexion dit « Ferme les autres onglets de Skools, puis recharge la page. » et le bouton « Se connecter » reste inactif, pour qu'un autre compte ne s'ouvre pas sur les données du précédent.
   - **Autres comptes** : `clearIndexedDbPersistence` efface la file de tous les comptes de l'appareil ; la confirmation ne compte que le compte connecté.
-  - **Fin de session non demandée** (mot de passe changé ailleurs, compte supprimé ou désactivé) : Firebase Auth refuse la session et la retire de lui-même. Elle est traitée comme « Se déconnecter », sans confirmation (choix 27, à valider, revu après la relecture de sécurité de la tranche 3 : avant, le cache restait sur l'appareil, lisible par la personne suivante).
-    - Page ouverte : l'onglet qui perd son compte se recharge, comme les autres onglets.
+  - **Fin de session non demandée** (mot de passe changé ailleurs, compte supprimé ou désactivé) : Firebase Auth refuse la session et la retire de lui-même. Elle est traitée comme « Se déconnecter », sans confirmation (choix 27, validé le 2026-12-16, revu après la relecture de sécurité de la tranche 3 : avant, le cache restait sur l'appareil, lisible par la personne suivante).
+    - Page ouverte : Firebase Auth ne voit la coupure qu'en renouvelant la session (en principe dans l'heure, non mesuré) ; il appelle alors `signOut` (`_logoutIfInvalidated`, constaté dans `docs/vendor/`), et l'onglet qui perd son compte se recharge, comme les autres onglets.
     - Au démarrage, sans compte connecté, si l'appareil porte une clé `skools:` autre que le thème, l'effacement des étapes 4 et 5 se fait avant toute connexion, avec le même blocage s'il échoue (`demarrageAppareil`). Ce cas ne se voit qu'au démarrage : Firebase Auth refuse la session pendant son propre démarrage, donc le premier `onAuthStateChanged` arrive déjà sans compte (`reloadAndSetCurrentUserOrClear`, constaté dans `docs/vendor/`).
     - `skools:ouverte` est posée avant que Firestore démarre pour un compte : l'appareil peut garder des prénoms avant même la marque `skools:recue`.
     - Sans clé (appareil neuf ou déjà effacé), rien n'est effacé : la base n'est pas supprimée sous un autre onglet qui se connecte.
@@ -118,7 +118,7 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
 - **DC-39 (tranche 3) Envoi qui n'aboutit pas.** Remplace le message de quota de DC-29.
   - Avec le cache persistant, une écriture n'est jamais perdue : Firestore la garde et réessaie, même quand le quota du jour est atteint, car il traite `RESOURCE_EXHAUSTED` comme passager (`isPermanentError`).
   - Il ne le signale que dans son propre journal, que l'appli ne peut pas lire : le paquet `firebase-firestore.js` contient sa propre classe `Logger` et n'importe de `firebase-app.js` ni `onLog` ni journal (constaté dans `docs/vendor/`).
-  - L'appli le constate donc au symptôme : quand, en ligne, des écritures attendent depuis plus de 20 s, un bandeau dit « Tes modifications attendent sur cet appareil : le service en ligne ne les reçoit pas pour l'instant. Elles partiront seules. » (choix 26, à valider). Les 20 s se comptent depuis le dernier passage en ligne ou depuis la première écriture en attente, la plus récente des deux. Le bandeau disparaît quand tout est parti.
+  - L'appli le constate donc au symptôme : quand, en ligne, des écritures attendent depuis plus de 20 s, un bandeau dit « Tes modifications attendent sur cet appareil : le service en ligne ne les reçoit pas pour l'instant. Elles partiront seules. » (choix 26, validé le 2026-12-16). Les 20 s se comptent depuis le dernier passage en ligne ou depuis la première écriture en attente, la plus récente des deux. Le bandeau disparaît quand tout est parti.
   - Une écriture refusée par les règles donne toujours, tout de suite, « Modification refusée. Recharge la page. » (DC-29).
 - **DC-40 (tranche 3) Écriture refusée** (reprise 2, RD-6). La décision passe dans une fonction pure, `suiteRefus(op, existe)`.
   - Pour une écriture qui n'est ni une création ni une suppression sur un élève, l'appli demande d'abord au serveur si l'élève existe encore (`getDocFromServer` : une lecture, seulement en cas de refus).
@@ -140,7 +140,7 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
   - **Deux appareils hors ligne** : sur la même compétence, la dernière arrivée au serveur gagne, sans message (choix 6). Sur des compétences différentes, les deux restent (DC-23, une écriture par champ).
   - **Élève supprimé sur un autre appareil pendant qu'on le note hors ligne** : au retour, les règles refusent l'écriture (document absent). L'élève disparaît, avec le message de DC-40.
   - **Écriture d'une session fermée refusée au retour du réseau** : Firestore l'annule sans message. Limite acceptée : les règles ne refusent que des écritures anormales.
-  - **Cache effacé par le navigateur** (manque de place, Safari après 7 jours sans visite d'un site non installé) : si la marque reste sans les données, le document de classe manque dans le cache et l'appli attend le serveur comme un appareil neuf (DC-36). Les écritures en attente sont alors perdues. C'est une limite du navigateur, réduite par `navigator.storage.persist()` et par l'installation (tranche 7) ; la page « Tes données » la dira en tranche 6 (choix 28, à valider).
+  - **Cache effacé par le navigateur** (manque de place, Safari après 7 jours sans visite d'un site non installé) : si la marque reste sans les données, le document de classe manque dans le cache et l'appli attend le serveur comme un appareil neuf (DC-36). Les écritures en attente sont alors perdues. C'est une limite du navigateur, réduite par `navigator.storage.persist()` et par l'installation (tranche 7) ; la page « Tes données » la dira en tranche 6 (choix 28, validé le 2026-12-16).
   - **Saisie piégée** : inchangé (DC-26).
   - **Volume EG-1** : 32 élèves × 90 Ko font environ 3 Mo dans le cache, sous les 40 Mo par défaut.
 - **DC-43 (tranche 3) Retour arrière.** La tranche 2 relit les mêmes données en ligne. En revenant à elle, les écritures restées dans la file de l'appareil ne partiraient plus, et le cache resterait sur l'appareil jusqu'à un effacement des données du site. Sans conséquence aujourd'hui : la V1 n'est pas en service et le projet de dev n'a que des données inventées.
@@ -183,7 +183,7 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     - choix 24 : confirmation avec N, « Annuler » puis « Se déconnecter quand même » ;
     - DC-38 : après déconnexion, plus de base Firestore dans `indexedDB.databases()` et aucune clé `skools:` sauf le thème. Avec deux onglets, les deux finissent sur l'écran de connexion, sans base restante. Effacement bloqué par une connexion IndexedDB brute ouverte dans un autre onglet : `skools:effacer` reste, message et bouton inactif, puis effacement réussi au rechargement une fois la connexion fermée ;
     - appareil neuf hors ligne (DC-36) : profil sans cache, message « Hors ligne : ta classe s'affichera… » ;
-    - choix 27 : session retirée de Firebase Auth sur l'appareil (simule la session refusée), au démarrage et page ouverte : écran de connexion, bouton actif, plus de base Firestore, aucune clé `skools:` sauf le thème.
+    - choix 27 : au démarrage, appareil sans session qui garde des données de Skools ; page ouverte, `signOut` appelé dans la page sans « Se déconnecter », comme Firebase quand il refuse la session. Attendu : écran de connexion, bouton actif, plus de base Firestore, aucune clé `skools:` sauf le thème.
   - **Non prouvable dans la tranche** :
     - la page ouverte sans réseau (service worker, tranche 7) ;
     - un vrai réseau coupé sur une tablette, et EG-2 sur la tablette (recette) ;
