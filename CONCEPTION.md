@@ -223,7 +223,7 @@ Tranche à risque (forme des données en ligne, règles d'accès, écrans d'US d
   - ajouter un niveau : `niveaux` seulement ; les élèves sans niveau enregistré deviennent « à classer », sans écriture (RD-2 : aucun changement de niveau en silence) ;
   - décocher un niveau qui a des élèves (choix 31) : `niveaux` + `niveau` de chaque élève déplacé (N + 1 écritures, rare) ;
   - revenir à un seul niveau : les élèves « à classer » sont lus à ce niveau, sans écriture (ils redeviennent « à classer » si un deuxième niveau revient) ;
-  - recocher un niveau : un élève dont le niveau enregistré est ce niveau (cas né de deux appareils, DC-54 : élève passé en MS sur l'un pendant que l'autre retirait la MS) y revient, sans confirmation : c'est le niveau que l'instit lui a donné, et rien n'est perdu (choix 39, à valider, 2e relecture) ;
+  - recocher un niveau : un élève dont le niveau enregistré est ce niveau (cas né de deux appareils, DC-54 : élève passé en MS sur l'un pendant que l'autre retirait la MS) y revient, sans confirmation : c'est le niveau que l'instit lui a donné, et rien n'est perdu (choix 39, validé le 2026-12-16 : le message d'ajout du niveau compte ces élèves, `elevesQuiReviennent`) ;
   - classer un élève « à classer », changer le niveau d'un élève : une écriture.
 
   Compte EG-6 inchangé pour un jour ordinaire.

@@ -192,6 +192,8 @@ export function nomClasseParDefaut(niveaux) {
 }
 // Élèves d'un écran filtré par niveau : jamais un élève d'un autre niveau ni un « à classer ».
 export const elevesDuNiveau = (eleves, niveau) => eleves.filter(e => e.niveau === niveau);
+// Choix 39 : élèves enregistrés à un niveau sans y être lus ; recocher ce niveau les y ramène (l'écran le dit).
+export const elevesQuiReviennent = (etat, niveau) => etat.eleves.filter(e => e.niveauEnLigne === niveau && e.niveau !== niveau);
 
 // Gestes de niveau (DC-48) : ils changent l'état en place, comme les autres gestes, puis ecrituresEntre en tire les écritures.
 export function appliquerNiveaux(etat, niveaux) {

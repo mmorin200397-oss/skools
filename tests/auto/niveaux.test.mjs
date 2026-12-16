@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   etatDepuisDocs, ecrituresEntre, NIVEAUX_CLASSE, normaliserNiveaux, niveauEleve, niveauPerso, prefixePerso,
   nomClasseParDefaut, elevesDuNiveau, appliquerNiveaux, decocherNiveau, deplacerEtDecocher, classerEleve,
+  elevesQuiReviennent,
 } from "../../docs/js/logique.js";
 
 const V2 = JSON.parse(readFileSync(new URL("./jeux/donnees-v2.json", import.meta.url), "utf8"));
@@ -161,4 +162,14 @@ test("DC-48 : relire ce qu'on vient d'écrire redonne le même état (niveaux de
   ]);
   assert.deepStrictEqual(relu, apres);
   assert.deepStrictEqual(ecrituresEntre(apres, relu), []);
+});
+
+test("Choix 39 : recocher un niveau : les élèves enregistrés à ce niveau y reviennent, et l'écran peut les compter", () => {
+  const docs = [{ id: "a", prenom: "Léa", creeLe: 1, niveau: "PS" }, { id: "b", prenom: "Noé", creeLe: 2, niveau: "GS" }, { id: "c", prenom: "Ana", creeLe: 3 }];
+  const deux = etatDepuisDocs({ niveaux: ["MS", "GS"] }, docs);
+  assert.deepStrictEqual(elevesQuiReviennent(deux, "PS").map(e => e.prenom), ["Léa"], "Léa, enregistrée en PS, est « à classer »");
+  assert.deepStrictEqual(elevesQuiReviennent(deux, "MS"), [], "personne n'est enregistré en MS");
+  const une = etatDepuisDocs({ niveaux: ["GS"] }, docs);
+  assert.deepStrictEqual(elevesQuiReviennent(une, "PS").map(e => e.prenom), ["Léa"], "Léa est lue en GS, seul niveau de la classe");
+  assert.strictEqual(appliquerNiveaux(une, ["PS", "GS"]).eleves.find(e => e.id === "a").niveau, "PS");
 });

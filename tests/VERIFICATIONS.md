@@ -297,6 +297,10 @@ Tranche à risque (forme des données en ligne, règles d'accès, écrans d'US d
 
 Observations soumises à l'utilisateur : OBS-1 (choix 39 : élèves qui reviennent sans le dire ; un élève passé d'office par le choix 31 ne revient pas, lui), OBS-2 (barre d'onglets visible sur l'écran du choix 29 : voulu, Réglages reste ouvert, DC-52), OBS-3 (élève « à classer » sans ligne cliquable ; sa fiche s'atteint par les flèches et compte dans « 2/5 »), OBS-4 (feuilles superposées : menu puis confirmation), OBS-5 (filtre recalé après le retrait d'un niveau : voulu quand le niveau affiché n'est plus dans la classe).
 
+Décisions de l'utilisateur sur ces observations (QCM du 2026-12-16) : OBS-1, choix 39 validé avec un message (« Petite section ajoutée à la classe. 2 élèves y reviennent. ») ; OBS-3 et OBS-4 laissées telles quelles.
+
+- **Correction après la contre-vérification** (choix 39, message) : test `Choix 39 : recocher un niveau…` dans `tests/auto/niveaux.test.mjs`, vu rouge (`elevesQuiReviennent` absente), puis vert ; `elevesQuiReviennent` dans `logique.js`, message dans Réglages (`ecrans.js`). Suite complète : 127 tests sur 127, `logique.js` 98,78 % des lignes et 91,20 % des branches. **Non vérifié dans le navigateur** : la connexion du compte d'essai par le développeur a été refusée par le mode automatique ; jeu prêt sur le dev (classe en GS, Zoé enregistrée en MS : recocher MS doit dire « Moyenne section ajoutée à la classe. 1 élève y revient. »).
+
 Données de dev laissées : classe du compte A en GS seule, 10 élèves inventés (dont prénoms piégés), 2 compétences ajoutées ; compte déconnecté.
 
 - **Non vérifié dans la tranche** : élève sans niveau dans une classe à un seul niveau ; fichier de programme absent (DC-51) ; impression réelle ; US-4.2, US-4.3 et US-5.3 rejouées (deux appareils, réseau coupé) ; vrai appareil. Pas de test automatique pour `ecrans.js` et `donnees.js` (code du navigateur).

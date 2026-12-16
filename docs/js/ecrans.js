@@ -7,7 +7,7 @@ import {
   etatDepuisDocs, ecrituresEntre, nouvelleEvaluation, verifierPrenom, verifierPrenoms,
   CLES, peutOuvrir, doitMarquer, liaison, etatSauvegarde, texteAvantClasse, lireReport, compterAttente, envoiRetarde,
   suiteRefus, messageEcriture, texteDeconnexion, existeAvecReessais, creerGuichet,
-  NIVEAUX_CLASSE, nomClasseParDefaut, elevesDuNiveau, appliquerNiveaux, classerEleve, decocherNiveau, deplacerEtDecocher, prefixePerso,
+  NIVEAUX_CLASSE, nomClasseParDefaut, elevesDuNiveau, appliquerNiveaux, elevesQuiReviennent, classerEleve, decocherNiveau, deplacerEtDecocher, prefixePerso,
 } from "./logique.js";
 
 /* =====================================================================
@@ -1590,8 +1590,9 @@ const ACTIONS = {
   "basculer-niveau": el => {
     const n = el.dataset.n, niveaux = state.classe.niveaux || [];
     if (!niveaux.includes(n)) {
+      const revenus = elevesQuiReviennent(state, n).length;   // choix 39 : ils reviennent sans question, l'écran le dit
       appliquerNiveaux(state, [...niveaux, n]); enregistrer(); rendre();
-      toast(`${libelleNiveauClasse(n)} ajoutée à la classe.`);
+      toast(`${libelleNiveauClasse(n)} ajoutée à la classe.` + (revenus ? (revenus === 1 ? ` 1 élève y revient.` : ` ${revenus} élèves y reviennent.`) : ""));
       return;
     }
     const r = decocherNiveau(state, n);
