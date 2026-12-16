@@ -115,6 +115,7 @@ Ce qui n'est pas fixé ici ne sera pas testé. Le numéro `EG-n` d'un sujet ne c
 ---
 
 ## Choix par défaut (à contester !)
+Validés par l'utilisateur le 2026-12-16 (QCM), comme la localisation des comptes aux États-Unis (EG-7).
 1. **Connexion** : mail + mot de passe seulement. Pas de lien reçu par mail : sur iPhone, il s'ouvre dans Safari au lieu de l'appli installée.
 2. **Vérification du mail** : un mail de vérification est envoyé à l'inscription, sans bloquer l'usage.
 3. **Inscription** : libre, sans validation par l'administrateur.
