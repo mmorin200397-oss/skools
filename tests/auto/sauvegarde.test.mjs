@@ -338,6 +338,32 @@ test("US-8.2 : délai pendant les envois : le message dit que la suppression att
   assert.ok(!e.journal.includes("marque") && !e.journal.includes("compte"));
 });
 
+// Cause des 49 élèves restés en ligne (VERIFICATIONS, tranche 6) : un script de mesure supprimait tout en un envoi.
+test("US-8.2 : classe de 50 gros élèves (volume EG-1) : envois sous 400 Ko, compte supprimé seulement quand plus rien ne reste", async () => {
+  const gros = Array.from({ length: 50 }, (_, i) => ({ id: "g" + i }));
+  // L'appareil connaît la taille de chaque élève, et le perd de vue dès qu'il est supprimé (comme le cache local).
+  const surAppareil = (x) => {
+    const partis = new Set();
+    const envoyer = x.envoyer;
+    x.envoyer = ops => { ops.forEach(o => o.supprimer && partis.add(o.id)); return envoyer(ops); };
+    x.elevesAppareil = () => gros.filter(g => !partis.has(g.id)).map(g => ({ id: g.id, taille: 156000 }));
+    return x;
+  };
+  const e = surAppareil(etapesSuppression({ serveur: gros }));
+  assert.deepStrictEqual(await supprimerCompte(e), { ok: true });
+  const envois = e.journal.filter(l => l.startsWith("envoi:g")).map(l => l.slice(6).split(","));
+  assert.deepStrictEqual(envois.flat().sort(), gros.map(g => g.id).sort(), "les 50 élèves partent");
+  assert.ok(envois.every(lot => lot.length * 156000 <= 400000), "chaque envoi reste sous 400 Ko");
+  // Un envoi refusé au milieu : le compte reste, rien n'est perdu de vue.
+  let n = 0;
+  const f = etapesSuppression({ serveur: gros });
+  const envoyer = f.envoyer;
+  f.envoyer = ops => (++n === 10 ? Promise.reject(new Error("Transaction too big")) : envoyer(ops));
+  surAppareil(f);
+  assert.deepStrictEqual(await supprimerCompte(f), { etape: "données", message: "La suppression n'a pas pu se terminer. Vérifie le réseau, puis réessaie." });
+  assert.ok(!f.journal.includes("compte") && !f.journal.includes("marque"));
+});
+
 test("US-8.2 : envoi refusé, ou liste jamais vide après 3 tours : le compte reste", async () => {
   const echec = { etape: "données", message: "La suppression n'a pas pu se terminer. Vérifie le réseau, puis réessaie." };
   const r = etapesSuppression({ refus: true });
