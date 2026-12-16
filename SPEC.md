@@ -10,7 +10,7 @@
 
 ## Hors périmètre V1
 - Classe partagée entre deux instits (temps partiel, décharge) : V2 si demandé.
-- Passage à l'année scolaire suivante (archiver l'année, nouvelle classe) : V2, avant septembre 2027.
+- Passage à l'année scolaire suivante : V2, avant septembre 2027. Décidé par l'utilisateur le 2026-12-16 (QCM) : dans Réglages, « Remettre la classe à zéro » efface tous les élèves et leurs notes, sur tous les appareils, et garde le nom de la classe, ses niveaux et les programmes personnalisés ; avant d'effacer, la fenêtre dit combien d'élèves et de notes vont disparaître et propose de télécharger la sauvegarde de la classe (EG-10), sans l'imposer ; le bouton d'effacement ne s'active qu'après avoir tapé EFFACER. Un élève qui reste l'année suivante (classe à double niveau) se garde en supprimant les autres un par un. À prouver en V2 : un appareil resté hors ligne pendant l'effacement ne fait revenir aucun élève effacé.
 - Plusieurs classes par compte.
 - Connexion par Google ou par lien reçu par mail.
 - Écran d'administration : l'administrateur passe par la console Firebase.
