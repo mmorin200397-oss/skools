@@ -77,3 +77,22 @@ Boîte noire sur 127.0.0.1:3232, projet de dev, Edge sans fenêtre (`playwright-
 - **Réserve du testeur levée** (règles déployées = fichier du dépôt) : `firebase.cmd deploy` répond « latest version of firebase/firestore.rules already up to date », puis toute la suite : 31 sur 31, couverture de `logique.js` 100 % des lignes.
 - **OBS** : choix 1 (écran « Ma classe » vide), 2 (déconnexion provisoire : mail et prénoms disparus, stockage d'authentification vide) et 3 (messages tous en français) validés. OBS-4 : un émoji compte pour 2 caractères ; tranché par l'utilisateur le 2026-12-16 : gardé et écrit dans la spec (US-3.3). Mineur : `/favicon.ico` en 404, les icônes arrivent en tranche 7.
 - **Nettoyage** : les 2 comptes du testeur (`skools-testeur-…@example.com`), leurs élèves et leur classe supprimés du projet de dev.
+
+## Tranche 2 : l'appli d'aujourd'hui branchée sur le compte
+
+### Revue de conception
+- **Qui, quand** : agent `relecteur-conception`, 2026-12-16, commit de départ `c945919`, code non écrit.
+- **Reçues** : 9 remarques (RD-1 bloquante ; RD-2, RD-3 majeures ; RD-4 à RD-9 mineures), 4 questions.
+- **Traitées** :
+  - RD-1 : EG-6 précisé par l'utilisateur (QCM) : moins de 10 % un jour ordinaire, moins de 40 % un jour de bilan général ; estimé par le compte de DC-23, mesuré en recette (console Firebase).
+  - RD-2 : risque d'abus accepté par l'utilisateur (QCM) ; choix 16, DC-20 et EG-1 précisés.
+  - RD-3 : « Chargement… » et modifications bloquées jusqu'au premier envoi du serveur ; `persos` en table écrite entrée par entrée, `masquees` par `arrayUnion` et `arrayRemove` ; test REST à deux sessions (DC-22, DC-23, DC-24, DC-31).
+  - RD-4 : écrans redessinés et feuilles qui attendent listés (DC-24).
+  - RD-5 : champs facultatifs testés par `in` dans les règles, deux cas REST, `serverTimestamps: "estimate"` (DC-22, DC-25, DC-31).
+  - RD-6 : message « Programme introuvable » (DC-27).
+  - RD-7 : blocs recopiés et bloc exclu nommés ; libellés de 25 caractères ou plus comparés ; échec si le fichier de référence manque (DC-28, DC-31).
+  - RD-8 : test REST de taille sur le projet de dev, guillemet dans les textes piégés (DC-31).
+  - RD-9 : thème propre à chaque appareil, choix 20 validé par l'utilisateur.
+  - Questions 3 et 4 : choix 18, 19 et 20 validés par l'utilisateur (QCM).
+- **Écartées** : aucune.
+- **Contre-relecture** (même agent, 2026-12-16) : RD-2 à RD-9 levées ; RD-1 rouverte, car un jour ordinaire de 3 compétences donne 11 % (20 × 110 écritures sur 20 000). Corrigée : jour ordinaire défini dans EG-6 à 2 compétences (choix 21, validé par l'utilisateur par QCM), chiffres de DC-23 alignés. Vu en passant : DC-31 citait « `persos` en table » comme mauvais type, corrigé en « en liste ». Seconde contre-relecture de ces deux points : levés, verdict « prêt à coder ».
