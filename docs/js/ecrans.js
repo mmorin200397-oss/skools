@@ -1778,7 +1778,11 @@ function enregistrer() {
     p.catch(e => {
       // Élève supprimé sur un autre appareil pendant qu'une feuille était ouverte ici (les règles refusent alors
       // la modification) : il n'est plus dans le dernier envoi du serveur, rien à recharger.
-      if (op.doc === "eleve" && !op.creer && !docsEleves.some(x => x.id === op.id)) { toast("Cet élève a été supprimé sur un autre appareil."); return; }
+      if (op.doc === "eleve" && !op.creer && !docsEleves.some(x => x.id === op.id)) {
+        toast("Cet élève a été supprimé sur un autre appareil.");
+        enAttente = true; reprendreApresSaisie();   // l'écran reprend l'état du serveur sans attendre la fermeture de la feuille
+        return;
+      }
       erreurEcriture = messageEcriture(e); rendreBandeaux();
     })
       .finally(() => { enVol--; majEtatSauvegarde(); });
@@ -1899,10 +1903,13 @@ export function arreterEcrans() {
   state = etatDepuisDocs(null, []);
   base = copie(state);
   mailConnecte = "";
+  // Les feuilles se vident aussi ici : rien de la classe ne doit rester dans la page, même caché (DC-10).
   const f = $("#feuille");
   if (f && f.open) { f.dataset.silencieux = "1"; fermerFeuille(); }
+  if (f) f.innerHTML = "";
   const c = $("#confirmation");
   if (c && c.open) { c.dataset.silencieux = "1"; c.close(); }
+  if (c) c.innerHTML = "";
   masquerToast();
   const contenu = $("#contenu");
   // « Chargement… » plutôt qu'un écran vide pendant la création de la classe (app.js) ; rien de l'ancienne classe.

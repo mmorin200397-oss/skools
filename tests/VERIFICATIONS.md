@@ -96,3 +96,70 @@ Boîte noire sur 127.0.0.1:3232, projet de dev, Edge sans fenêtre (`playwright-
   - Questions 3 et 4 : choix 18, 19 et 20 validés par l'utilisateur (QCM).
 - **Écartées** : aucune.
 - **Contre-relecture** (même agent, 2026-12-16) : RD-2 à RD-9 levées ; RD-1 rouverte, car un jour ordinaire de 3 compétences donne 11 % (20 × 110 écritures sur 20 000). Corrigée : jour ordinaire défini dans EG-6 à 2 compétences (choix 21, validé par l'utilisateur par QCM), chiffres de DC-23 alignés. Vu en passant : DC-31 citait « `persos` en table » comme mauvais type, corrigé en « en liste ». Seconde contre-relecture de ces deux points : levés, verdict « prêt à coder ».
+
+### Tests automatiques (2026-12-16)
+- Rouges d'abord : fonctions absentes de `logique.js` (lecture des documents, historique, prénoms, écritures d'un geste) ; puis 9 contrôles REST refusés (403) par les règles de la tranche 1, avant l'envoi des nouvelles règles sur skools-dev.
+- Données d'avant : `tests/auto/jeux/donnees-v1.json` (forme de la tranche 1, inventée) se relit sans perte ; un élève de la tranche 1 reçoit des notes sans être réécrit.
+- EG-1 mesuré : un élève de 320 compétences avec 10 niveaux d'historique pèse 118 267 octets, accepté (limite 500 000).
+- Bornes : 1 000 notes, mois, textes, masquées acceptés, 1 001 refusés ; 200 compétences ajoutées acceptées, 201 refusées ; types faux, champs inconnus, nom de 81 et année de 21 caractères refusés ; autre compte et visiteur : 403 sur les nouveaux champs.
+- Trouvé à la relecture : réafficher une compétence masquée seule n'avait pas de test (lignes non couvertes) ; test ajouté, vu échouer sur une panne volontaire. Traduction des écritures en appels Firestore sortie dans `champsEnPaires` et testée.
+- Toute la suite : 65 sur 65, code de sortie 0. Couverture de `logique.js` : 97,7 % des lignes, 87,7 % des branches (non couverts : `aujourdhui` et `couper`, appelés par les écrans seulement). `ecrans.js`, `donnees.js` et `app.js` tournent dans le navigateur : couverture non mesurée, la protection est la vérification ci-dessous.
+
+### Vérification dans le navigateur (127.0.0.1:3232, projet de dev, compte d'essai inventé, onglets « seed », « tab-1 », « tab-2 »)
+| Cas | Résultat |
+|---|---|
+| Arrivée | « Chargement… » puis la liste ; plus d'écran vide pendant la création de la classe (corrigé) |
+| Ajout d'une liste avec un prénom de 41 caractères | « « ééé… » : 40 caractères au plus. », feuille gardée ouverte |
+| 5 élèves dont `"><img src=x onerror=alert(1)>` | triés par prénom, affichés en texte, aucune balise img dans la page |
+| US-4.2 : note dans un onglet | visible dans l'autre en moins de 2 s, sans recharger |
+| Programme : compétence ajoutée, texte et exemple modifiés (piégés), mois changé, compétence masquée | enregistré, aucune balise créée |
+| US-4.1 : onglet neuf | textes, compétence ajoutée, masquée, mois et notes retrouvés |
+| Renommer : 41 caractères puis « Noah B. » | message, puis prénom changé |
+| Élève supprimé dans un onglet, sa fiche ouverte dans l'autre | retour à la liste, « Cet élève a été supprimé sur un autre appareil. » |
+| Élève supprimé dans un onglet, sa feuille de renommage ouverte dans l'autre | d'abord bandeau « Modification refusée » (les règles refusent la modification d'un document disparu) ; corrigé : message de suppression, pas de bandeau |
+| Évaluer : « Tous à… Acquis », « Annuler », note à l'unité | 2/2 puis 0/2 ; la note apparaît dans l'autre onglet |
+| US-9.1 : aperçu et fichier téléchargé avec le prénom piégé | texte seul, aucune balise img ni script ; nom de fichier `fiche-img-src-x-onerror-alert-1-2026-12-16.html` |
+| Réglages : nom de classe piégé, année | en-tête mis à jour dans les deux onglets, aucune balise |
+| « Remettre les textes » | textes d'origine dans l'autre onglet, compétence ajoutée gardée |
+| DC-27 : programme retiré du serveur | d'abord écrans affichés avec la seule compétence ajoutée ; corrigé : « Programme introuvable. Recharge la page. » et « Recharger » sur Élèves, Programme et Mois, Réglages ouvert |
+| DC-17 : élève ajouté | « Léo — en attente d'envoi » le temps de l'envoi, puis « Léo » (la marque de la tranche 1 avait disparu : remise) |
+| Bouton Retour | referme la fiche, puis la feuille, sans quitter l'appli |
+| Console | aucune erreur, sauf les 404 voulues du programme retiré |
+| Impression réelle | **non vérifiée** : la fenêtre du navigateur intégré n'est pas affichée |
+| Bandeau « Ta classe n'a pas pu être créée » | **non vérifié** : impossible à provoquer sans effacer le document de classe |
+| Environnement | fenêtre non affichée : le navigateur retarde l'événement « close » des boîtes de dialogue ; déclenché à la main pour finir les suppressions depuis « seed » |
+
+### Relecture du code (2026-12-16)
+- **code-review** (niveau high, avant le commit) : 7 remarques.
+  - Importante, corrigée : la marque « en attente d'envoi » de la tranche 1 (DC-17) avait disparu.
+  - Importante, corrigée : un document de classe absent du serveur ne donnait plus aucun message ; bandeau ajouté.
+  - Mineures, corrigées : élève supprimé ailleurs pendant un renommage (voir le navigateur) ; traduction des écritures sans test ; bloc inutile dans le téléchargement de la fiche.
+  - Mineures, gardées et écrites dans DC-33 : la recherche diffère la réception tant que le curseur y est (redessiner effacerait la frappe) ; le bandeau d'erreur d'écriture reste jusqu'au rechargement, comme il le demande.
+- **security-review** (sur le commit `08aa93e`) : aucune faille de confiance 8 ou plus. Règles : chaque document réservé à son propriétaire, rien d'affaibli, champs du haut en liste fermée. Écrans : chaque texte venu de la base passe par `esc()` ou `textContent`, identifiants filtrés dans les `id`, dates recalculées ; fiche téléchargée échappée ; adresse (`#…`) comparée à une liste fixe. Changement de compte : abonnements coupés et état vidé.
+
+### Contre-vérification indépendante (agent `testeur`, 2026-12-16, commit `08aa93e`)
+Boîte noire dans le navigateur intégré (onglets déjà connectés au compte d'essai, fenêtre de 430 px), sans lire le code. Pas de fichier de preuves (constats de script).
+
+| Critère | Verdict | Preuve |
+|---|---|---|
+| US-4.1 : classe retrouvée après rechargement | OK (en partie) | élèves, nom et année, compétence masquée, mois changé, compétence ajoutée, notes ; les modifications de textes et de mois ont été jouées par le développeur |
+| US-4.2 : modification visible dans l'autre onglet | OK | note vue 46 ms après ; ajout de 4 élèves et suppression aussi |
+| US-4.3 : deux notes différentes d'un même élève depuis deux onglets | OK | les deux gardées, dans les deux onglets |
+| Élève supprimé ailleurs, fiche ouverte | OK | retour à la liste, « Cet élève a été supprimé sur un autre appareil. » |
+| Élève supprimé ailleurs, feuille de renommage ouverte | KO, ANO-1 | corrigée, rejouée OK |
+| Suppression annulée | OK | élève gardé |
+| US-9 : fiche, aperçu, fichier téléchargé | OK | `fiche-zoe-2026-12-16.html`, texte seul ; fichier de l'élève piégé : `&lt;img …&gt;`, aucune balise |
+| Échappement (prénoms piégés, `<b>`, guillemets, `&`, émojis, nom de classe, libellé de compétence) | OK | aucune balise créée, aucune alerte |
+| Prénom de 41 caractères ; 21 émojis ; 20 émojis | OK | « 40 caractères au plus. » ; 20 émojis acceptés |
+| Ajout d'une liste de 4 prénoms | OK | « 4 élèves ajoutés. », avertissement de doublon |
+| US-7 : compétence ajoutée puis supprimée | OK | 15 → 16 → 15 compétences |
+| « Chargement… » | OK | à 17 ms, liste à 291 ms, jamais « Ta classe est vide » |
+| Bouton Retour | OK | ferme l'aperçu, puis la fiche, reste dans l'appli |
+| Déconnexion, puis « page précédente » | KO partiel, ANO-2 | corrigée, rejouée OK |
+| Non joués par le testeur | — | « Tous à… » et « Annuler », modifier un texte ou des mois, « Remettre », nom de classe et année, console : joués par le développeur (voir plus haut) |
+
+- **ANO-1** (mineure) : renommer un élève que l'autre onglet vient de supprimer laissait un élève fantôme à l'écran, non enregistré, jusqu'au rechargement. Cause : l'écran attendait l'événement « close » de la feuille pour reprendre l'état du serveur, et ce navigateur sans fenêtre affichée le retarde. Correction : après ce refus, l'écran reprend l'état du serveur sans attendre la feuille. Rejoué : message « Cet élève a été supprimé sur un autre appareil. », l'élève disparaît, pas de bandeau, alors que l'événement « close » n'était toujours pas arrivé.
+- **ANO-2** (mineure) : après « Se déconnecter », la feuille cachée gardait le titre de la dernière feuille ouverte (échappé, donc sans danger). Même cause. Correction : `arreterEcrans` vide aussi les deux feuilles. Rejoué : une feuille restée pleine (élève d'essai) est vidée au clic sur « Se déconnecter » ; aucun prénom, nom de classe ni mail dans la page, même après « page précédente ».
+- **OBS** soumises à l'utilisateur : OBS-2, la fiche ne liste que les compétences évaluées, comme l'ancienne version (US-9 dit « comme aujourd'hui ») ; OBS-3, « Léa » et « léa » acceptés avec un avertissement, comme avant ; OBS-4, recharger depuis une fiche ramène à la liste, comme avant. OBS-1 (« Programme introuvable » au début) expliquée : l'onglet avait été chargé pendant que le développeur avait retiré le fichier du programme.
+- **Après corrections** : toute la suite, 65 sur 65 ; console sans erreur dans les onglets rechargés.
+- **Nettoyage** : les 2 élèves d'essai restants du testeur effacés (l'un par le re-test d'ANO-1). Restent dans la classe d'essai : l'élève piégé, Zoé, le nom de classe piégé.
