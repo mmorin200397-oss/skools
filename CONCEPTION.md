@@ -66,7 +66,7 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     - `skools:effacer` = « 1 » : une déconnexion n'a pas fini d'effacer le cache (DC-38).
   - Une valeur absente ou abîmée vaut un appareil neuf : pas de marque, rien en attente.
 - **DC-36 (tranche 3) Ouverture.** Les écrans démarrent tout de suite après la connexion. Les abonnements et le chargement du programme partent ensemble ; le programme n'attend plus avant les abonnements (RD-7). Le verrou « Chargement… » (DC-24, DC-33 point 5) s'ouvre quand le programme est chargé ou introuvable (DC-27), et dans l'un de deux cas :
-  - **par le serveur** : les deux abonnements ont reçu un envoi du serveur, et le document de classe y est, ou `assurerClasse` a fini (réussie ou non) ;
+  - **par le serveur** : les deux abonnements ont reçu un envoi du serveur, et le document de classe y est, ou `assurerClasse` a échoué, ou n'a pas été lancée. Si elle a réussi, le verrou attend le document, qui arrive avec l'envoi suivant (trouvé à la vérification : à l'inscription, la transaction finit avant que l'abonnement reçoive le document, et la page montrait à tort « Ta classe n'a pas pu être créée ») ;
   - **par le cache** : l'appareil porte `skools:recue:<uid>`, les deux abonnements ont répondu depuis le cache, et le document de classe y est. Une classe vide déjà reçue s'ouvre aussi : Firestore livre un résultat vide du cache quand la requête a déjà été synchronisée (`hasCachedResults`, constaté dans `docs/vendor/`).
 
   **La marque** n'est posée que quand le serveur a envoyé les deux abonnements **avec** le document de classe (RD-1). Elle est retirée à la déconnexion. Un appareil neuf garde donc RD-3 : il n'écrit jamais avant d'avoir reçu la classe. Et une classe que le serveur n'a pas ne pose pas de marque : au rechargement, `assurerClasse` la recrée.
@@ -99,7 +99,7 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     2. les écrans s'arrêtent, puis `terminate` ;
     3. `signOut`, toujours, même si une étape échoue : les autres onglets voient tout de suite la déconnexion, car Firebase Auth la partage entre onglets ;
     4. `clearIndexedDbPersistence`, avec 3 s au plus ;
-    5. s'il réussit, retrait de `skools:effacer`, `skools:recue:<uid>` et `skools:attente:<uid>` (le thème reste, choix 20) ;
+    5. s'il réussit, retrait de toutes les clés `skools:` de l'appareil, `skools:effacer` comprise, sauf le thème (choix 20) : le cache de tous les comptes vient d'être effacé, leurs marques partent avec ;
     6. la page se recharge, car une instance Firestore arrêtée ne resert plus.
   - **Autres onglets** : un onglet qui voit son compte disparaître se recharge, ce qui ferme son cache. Firestore ferme aussi le sien quand un autre onglet efface la base.
   - **Au démarrage, `skools:effacer` posé** : la déconnexion n'a pas fini.
@@ -117,7 +117,8 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
 - **DC-40 (tranche 3) Écriture refusée** (reprise 2, RD-6). La décision passe dans une fonction pure, `suiteRefus(op, existe)`.
   - Pour une écriture qui n'est ni une création ni une suppression sur un élève, l'appli demande d'abord au serveur si l'élève existe encore (`getDocFromServer` : une lecture, seulement en cas de refus).
   - Absent : « Cet élève a été supprimé sur un autre appareil. », et l'écran reprend l'état du serveur (DC-33).
-  - Présent, inconnu (lecture en échec) ou autre écriture, y compris une suppression refusée : le bandeau d'erreur (DC-29).
+  - Lecture en échec : au retour du réseau, le refus peut arriver avant que Firestore se dise en ligne, et `getDocFromServer` échoue. La lecture est refaite chaque seconde une fois l'appli en ligne, 20 fois au plus (`existeAvecReessais`, trouvé à la vérification).
+  - Présent, toujours inconnu, ou autre écriture, y compris une suppression refusée : le bandeau d'erreur (DC-29).
   - L'appli ne dépend donc plus du dernier envoi du serveur, qui peut manquer à l'ouverture depuis le cache ou arriver après le refus au retour du réseau.
 - **DC-41 (tranche 3) Code touché.** Aucune règle d'accès ne change.
   - `app.js` : cache persistant, écrans démarrés sans attendre la transaction, déconnexion qui efface dans l'ordre de DC-38, réessai au démarrage, rechargement d'un onglet qui perd son compte.
@@ -157,6 +158,8 @@ Tranche à risque : les prénoms et les notes sont désormais gardés sur l'appa
     - « tout » refuse toutes les requêtes vers `*.googleapis.com`, comme un wifi sans internet (Firebase Auth et Firestore coupés, le site local servi). Le mode tient au rechargement ;
     - « ecritures » ne refuse que le flux d'écriture de Firestore (`Write/channel`) ;
     - « rien » rend le réseau sans recharger. Firestore se reconnecte alors seul, à son prochain essai.
+    - Les requêtes marquées `quotaUser=essai` (paramètre accepté par les API Google) passent toujours : ce sont les écritures REST du « second appareil » simulé, faites depuis la page avec son jeton, qui ne sort pas de la page.
+    - Les autres messages reçus sont ignorés : Firebase Auth envoie un « ping » au service worker de la page (trouvé à la vérification : il remettait le mode à « rien »).
 
     Mode et refus constatés le 2026-12-16 par `fetch` et `XMLHttpRequest` dans la page. Les flux déjà ouverts au moment de la coupure finissent leur requête en cours : pour un départ franc, la page se recharge en mode « tout ».
 

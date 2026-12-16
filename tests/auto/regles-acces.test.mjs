@@ -318,6 +318,16 @@ test("US-4.3 et RD-3 : deux appareils de A qui ajoutent, masquent et notent chac
   assert.deepStrictEqual(apres.masquees.arrayValue.values.map((v) => v.stringValue), ["gs-langage-004"]);
 });
 
+// Test de caractérisation (tranche 3) : il fige ce que les règles font déjà, il ne pouvait pas échouer avant le code.
+test("US-4.4 : deux appareils de A notent la même compétence l'un après l'autre ; aucune erreur, la dernière note reste", async () => {
+  const session2 = await auth("signInWithPassword", { email: A.mail, password: A.mdp, returnSecureToken: true });
+  assert.strictEqual(session2.statut, 200);
+  assert.strictEqual((await ecrireChamps(eleveA, [[["evals", "gs-langage-007"], evalRest("entrainement", "2026-12-16")]], A.jeton)).statut, 200);
+  assert.strictEqual((await ecrireChamps(eleveA, [[["evals", "gs-langage-007"], evalRest("acquis", "2026-12-16")]], session2.json.idToken)).statut, 200);
+  const eleve = await champsLus(eleveA, A.jeton);
+  assert.strictEqual(eleve.evals.mapValue.fields["gs-langage-007"].mapValue.fields.n.stringValue, "acquis");
+});
+
 test("DC-25 : une classe avec tous les nouveaux champs est acceptée", async () => {
   const D = await inscrire("d");
   classeNouvelle = { chemin: `instits/${D.uid}`, jeton: D.jeton, uid: D.uid };

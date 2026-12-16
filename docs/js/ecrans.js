@@ -4,7 +4,9 @@
 // Données : lues par deux abonnements, écrites geste par geste par enregistrer() (DC-23, DC-24, DC-33), via donnees.js.
 import {
   NIVEAUX, IDS_NIVEAUX, MOIS, esc, ordreMois, aujourdhui, couper, egal,
-  etatDepuisDocs, ecrituresEntre, nouvelleEvaluation, verifierPrenom, verifierPrenoms, MESSAGE_PAR_DEFAUT,
+  etatDepuisDocs, ecrituresEntre, nouvelleEvaluation, verifierPrenom, verifierPrenoms,
+  CLES, peutOuvrir, doitMarquer, liaison, etatSauvegarde, texteAvantClasse, lireReport, compterAttente, envoiRetarde,
+  suiteRefus, messageEcriture, texteDeconnexion, existeAvecReessais,
 } from "./logique.js";
 
 /* =====================================================================
@@ -790,7 +792,8 @@ function cleVue() {
   return s ? `${ui.onglet}:${s.type}${s.apercu ? "-apercu" : ""}:${s.eleveId || s.compId || ""}` : ui.onglet;
 }
 function htmlVue() {
-  if (!ui.pret) return `<div class="vue"><p class="chargement">Chargement…</p></div>`;
+  // DC-36 : un appareil neuf hors ligne dit que la classe viendra au retour du réseau.
+  if (!ui.pret) return `<div class="vue"><p class="chargement">${esc(donnees ? texteAvantClasse(etatLiaison()) : "Chargement…")}</p></div>`;
   // DC-27 : sans programme, aucun écran qui en dépend ; Réglages reste ouvert pour se déconnecter.
   if (PROG.erreur && ui.onglet !== "reglages") {
     return `<div class="vue"><div class="vide liste-blanche"><p>${esc(PROG.erreur)}</p>
@@ -1593,7 +1596,7 @@ const ACTIONS = {
   "imprimer-profil": el => imprimerProfil(el.dataset.id),
   "telecharger-profil": el => telechargerProfil(el.dataset.id),
   "theme": el => { prefs.theme = el.dataset.theme; sauverPrefs(); appliquerTheme(); rendre(); },
-  "deconnexion": () => { if (quandDeconnexion) quandDeconnexion(); },
+  "deconnexion": () => deconnexionDemandee(),
   "recharger": () => location.reload(),
   "fermer-feuille": () => fermerFeuille(),
 };
@@ -1748,13 +1751,34 @@ async function chargerProgramme() {
 let donnees = null;          // abonnements et écritures (donnees.js), le temps d'une connexion
 let mailConnecte = "";
 let quandDeconnexion = null;
+let genEcrans = 0;           // change à chaque arrêt : un résultat d'une session d'écrans passée est ignoré (RD-5)
 let docClasse = null, docsEleves = [];
-let recu = { classe: false, eleves: false };
+const deuxFaux = () => ({ classe: false, eleves: false });
+let recu = deuxFaux();       // un envoi du serveur est arrivé sur chaque abonnement (DC-36)
+let repondu = deuxFaux();    // un envoi, du cache ou du serveur, est arrivé sur chaque abonnement
+let dernierServeur = deuxFaux(); // le dernier envoi de chaque abonnement vient du serveur (DC-37)
+let dejaAJour = false;
+let plancher = { classe: 0, eleves: 0 }; // documents marqués en attente d'envoi par Firestore (DC-37)
+let marque = false, assurer = "aucune", programmePret = false;
+let report = 0;              // écritures des sessions passées pas encore confirmées (DC-37), lu une fois à l'ouverture
+let tDebut = 0, tEnLigne = 0, tPremiereAttente = 0, etaitEnLigne = false, nPrecedent = 0, retardAffiche = false;
+let minuteurLiaison = 0;
 let attente = new Set(), attenteAffichee = "";   // élèves créés ici, pas encore reçus par le serveur (DC-17)
-let enVol = 0;               // écritures envoyées, pas encore confirmées par le serveur
+let enVol = 0;               // écritures de cette session, pas encore confirmées par le serveur
 let erreurEcriture = "", erreurLecture = "";
 let enAttente = false, minuteurAttente = 0;
 let ecouteursPoses = false;
+
+const lireStockage = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
+const ecrireStockage = (cle, v) => { try { localStorage.setItem(cle, v); } catch { /* stockage refusé */ } };
+const nAttente = () => compterAttente({ report, promesses: enVol, plancher: plancher.classe + plancher.eleves });
+const sauverReport = () => { if (donnees) ecrireStockage(CLES.attente(donnees.uid), String(report + enVol)); };
+function etatLiaison() {
+  return liaison({
+    navigateurEnLigne: navigator.onLine !== false, aJour: dernierServeur.classe && dernierServeur.eleves,
+    dejaAJour, depuisMs: performance.now() - tDebut,
+  });
+}
 
 // Une note : la précédente passe dans l'historique (US-4), écrite seule (evals.<cid>).
 function definirNiveau(eid, cid, n) {
@@ -1772,29 +1796,35 @@ function enregistrer() {
   const ops = ecrituresEntre(base, state);
   base = copie(state);
   if (!ops.length) return;
-  donnees.ecrire(ops).forEach((p, i) => {
-    const op = ops[i];
+  const g = genEcrans, d = donnees;
+  d.ecrire(ops).forEach((p, i) => {
     enVol++;
-    p.catch(e => {
-      // Élève supprimé sur un autre appareil pendant qu'une feuille était ouverte ici (les règles refusent alors
-      // la modification) : il n'est plus dans le dernier envoi du serveur, rien à recharger.
-      if (op.doc === "eleve" && !op.creer && !docsEleves.some(x => x.id === op.id)) {
-        toast("Cet élève a été supprimé sur un autre appareil.");
-        enAttente = true; reprendreApresSaisie();   // l'écran reprend l'état du serveur sans attendre la fermeture de la feuille
-        return;
-      }
-      erreurEcriture = messageEcriture(e); rendreBandeaux();
-    })
-      .finally(() => { enVol--; majEtatSauvegarde(); });
+    // L'écriture ne compte plus dans N dès sa réponse, avant la recherche de l'élève (DC-40).
+    const fin = () => { if (g !== genEcrans) return; enVol--; sauverReport(); majEtatSauvegarde(); };
+    p.then(fin, e => { fin(); return apresRefus(ops[i], e, g, d); });
   });
+  sauverReport();
   majEtatSauvegarde();
 }
-// DC-29 : le SDK a déjà annulé la modification sur l'écran ; on dit pourquoi, en français.
-function messageEcriture(e) {
-  const code = e && e.code;
-  if (code === "permission-denied") return "Modification refusée. Recharge la page.";
-  if (code === "resource-exhausted") return "Trop de modifications aujourd'hui, réessaie demain.";
-  return MESSAGE_PAR_DEFAUT;
+// DC-40 : le SDK a déjà annulé la modification sur l'écran ; on dit pourquoi, en français (DC-29).
+async function apresRefus(op, e, g, d) {
+  if (g !== genEcrans) return;
+  let suite = suiteRefus(op);
+  if (suite === "demander") {
+    const existe = await existeAvecReessais({
+      lire: () => d.existeSurServeur(op.id),
+      enLigne: () => g === genEcrans && etatLiaison() === "en-ligne",
+      attendre: () => new Promise(r => setTimeout(r, 1000)),
+    });
+    if (g !== genEcrans) return;
+    suite = suiteRefus(op, existe);
+  }
+  if (suite === "supprime-ailleurs") {
+    toast("Cet élève a été supprimé sur un autre appareil.");
+    enAttente = true; reprendreApresSaisie();   // l'écran reprend l'état du serveur sans attendre la fermeture de la feuille
+    return;
+  }
+  erreurEcriture = messageEcriture(e); rendreBandeaux();
 }
 
 // Une feuille ouverte ou un texte en cours de saisie attend : un envoi reçu ne doit pas effacer ce que l'instit tape (DC-24).
@@ -1811,13 +1841,14 @@ function reprendreApresSaisie() {
 
 function appliquerDocs() {
   if (!ui.pret) {
-    // DC-24 et DC-33 : « Chargement… » tant que la classe et les élèves ne sont pas arrivés du serveur, une seule fois.
-    if (!(recu.classe && recu.eleves)) return;
+    // DC-36 : « Chargement… » jusqu'au programme et à la classe, venue du serveur, ou du cache d'un appareil qui l'a déjà reçue.
+    if (!peutOuvrir({ programme: programmePret, marque, serveur: recu, repondu, classePresente: docClasse !== null, assurer })) return;
     ui.pret = true;
     state = etatDepuisDocs(docClasse, docsEleves);
     base = copie(state);
     attenteAffichee = cleAttente();
     rendre();
+    demanderPersistance();
     return;
   }
   if (differer()) { enAttente = true; return; }
@@ -1825,7 +1856,8 @@ function appliquerDocs() {
   const nouveau = etatDepuisDocs(docClasse, docsEleves);
   base = copie(nouveau);
   const cle = cleAttente();
-  if (egal(nouveau, state) && cle === attenteAffichee) { majEtatSauvegarde(); return; }
+  // Le bandeau « classe pas créée » dépend du document de classe, même quand l'état affiché ne change pas.
+  if (egal(nouveau, state) && cle === attenteAffichee) { rendreBandeaux(); majEtatSauvegarde(); return; }
   attenteAffichee = cle;
   const s = ui.sous[ui.onglet];
   const ficheSupprimee = s && s.type === "fiche" && !nouveau.eleves.some(e => e.id === s.eleveId);
@@ -1833,32 +1865,69 @@ function appliquerDocs() {
   rendre();
   if (ficheSupprimee) toast("Cet élève a été supprimé sur un autre appareil.");
 }
-function surClasse(data, depuisServeur) {
+function surClasse(data, l) {
   docClasse = data;
-  if (depuisServeur) recu.classe = true;
-  appliquerDocs();
+  apresEnvoi("classe", l);
 }
 const cleAttente = () => [...attente].sort().join(" ");
-function surEleves(liste, depuisServeur) {
+function surEleves(liste, l) {
   docsEleves = liste;
   attente = new Set(liste.filter(e => e.enAttente).map(e => e.id));
-  if (depuisServeur) recu.eleves = true;
+  apresEnvoi("eleves", l);
+}
+function apresEnvoi(quoi, l) {
+  repondu[quoi] = true;
+  dernierServeur[quoi] = l.serveur;
+  if (l.serveur) recu[quoi] = true;
+  plancher[quoi] = l.attente;
+  if (dernierServeur.classe && dernierServeur.eleves) dejaAJour = true;
+  // DC-36 (RD-1) : la classe est « reçue sur cet appareil » quand le serveur l'a envoyée, avec la liste des élèves.
+  if (!marque && doitMarquer({ serveur: recu, classePresente: docClasse !== null })) {
+    marque = true;
+    ecrireStockage(CLES.recue(donnees.uid), "1");
+  }
   appliquerDocs();
+  majEtatSauvegarde();
+}
+// DC-35 : demander au navigateur de ne pas effacer le cache de lui-même ; il peut refuser sans le dire (choix 28).
+function demanderPersistance() {
+  try {
+    const p = navigator.storage && navigator.storage.persist && navigator.storage.persist();
+    if (p && p.catch) p.catch(() => { /* refus : limite du choix 28 */ });
+  } catch { /* navigateur sans cette fonction */ }
+}
+// Choix 24 : prévenir avant de perdre des modifications pas encore en ligne.
+async function deconnexionDemandee() {
+  if (!quandDeconnexion) return;
+  const texte = texteDeconnexion(nAttente());
+  if (texte && !(await confirmer({ titre: "Se déconnecter ?", texte, ok: "Se déconnecter quand même", danger: true }))) return;
+  if (quandDeconnexion) quandDeconnexion();
 }
 function surErreurLecture() {
   erreurLecture = "Impossible de lire ta classe. Recharge la page.";
   rendreBandeaux();
 }
 
+// US-5.3 (DC-37) : indicateur, bandeau de retard (DC-39) et texte du verrou d'un appareil neuf (DC-36).
 function majEtatSauvegarde() {
   const el = $("#etat-sauvegarde");
-  if (!el) return;
-  let html, ok = false;
-  if (!ui.pret) html = `<span>Connexion…</span>`;
-  else if (enVol > 0) html = `<span>Enregistrement…</span>`;
-  else { html = `<span>Tout est enregistré</span>${ICONES.coche}`; ok = true; }
+  if (!el || !donnees) return;
+  const l = etatLiaison(), n = nAttente(), maintenant = performance.now();
+  if (l === "en-ligne" && !etaitEnLigne) tEnLigne = maintenant;
+  etaitEnLigne = l === "en-ligne";
+  if (n > 0 && nPrecedent === 0) tPremiereAttente = maintenant;
+  nPrecedent = n;
+  const { texte, ok } = etatSauvegarde({ pret: ui.pret, liaison: l, n });
+  const html = `<span>${esc(texte)}</span>${ok ? ICONES.coche : ""}`;
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   el.classList.toggle("ok", ok);
+  const retard = ui.pret && envoiRetarde({ liaison: l, n, tEnLigne, tPremiereAttente, maintenant });
+  if (retard !== retardAffiche) { retardAffiche = retard; rendreBandeaux(); }
+  if (!ui.pret) {
+    const p = $("#contenu .chargement");
+    const t = texteAvantClasse(l);
+    if (p && p.textContent !== t) p.textContent = t;
+  }
 }
 function rendreBandeaux() {
   const b = [];
@@ -1866,17 +1935,26 @@ function rendreBandeaux() {
   // DC-11 : le document de classe est créé avant l'ouverture des écrans ; absent du serveur, aucune modification de la classe ne passerait.
   else if (ui.pret && recu.classe && docClasse === null) b.push(bandeau("attention", "Ta classe n'a pas pu être créée. Recharge la page.", `<button class="bouton-petit" data-action="recharger">Recharger</button>`));
   if (erreurEcriture) b.push(bandeau("attention", esc(erreurEcriture), `<button class="bouton-petit" data-action="recharger">Recharger</button>`));
+  // DC-39 (choix 26) : Firestore garde les modifications et réessaie ; l'appli ne voit que le retard.
+  if (retardAffiche) b.push(bandeau("attention", "Tes modifications attendent sur cet appareil : le service en ligne ne les reçoit pas pour l'instant. Elles partiront seules."));
   const html = b.join("");
   const zone = $("#bandeaux");
   if (zone.dataset.html !== html) { zone.innerHTML = html; zone.dataset.html = html; }
 }
 
 /* ---------- Entrée et sortie, appelées par app.js ---------- */
-export async function demarrerEcrans({ donnees: d, mail, surDeconnexion }) {
+// marque : la classe a déjà été reçue sur cet appareil ; classeAssuree : création de la classe en cours (DC-36), ou null.
+export async function demarrerEcrans({ donnees: d, mail, surDeconnexion, marque: dejaRecue = false, classeAssuree = null }) {
   arreterEcrans();
+  const g = genEcrans;
   donnees = d;
   mailConnecte = String(mail ?? "");
   quandDeconnexion = surDeconnexion || null;
+  marque = !!dejaRecue;
+  assurer = classeAssuree ? "en-cours" : "aucune";
+  report = lireReport(lireStockage(CLES.attente(d.uid)));
+  tDebut = performance.now();
+  minuteurLiaison = setInterval(majEtatSauvegarde, 1000);
   if (!ecouteursPoses) { installerEcouteurs(); ecouteursPoses = true; }
   appliquerTheme();
   const h = (location.hash || "").replace(/^#/, "");
@@ -1884,18 +1962,28 @@ export async function demarrerEcrans({ donnees: d, mail, surDeconnexion }) {
   historique.ecrire("replaceState", "liste");
   rendreOnglets();
   rendre();
-  await chargerProgramme();
-  if (donnees !== d) return; // déconnexion pendant le chargement
+  // DC-36 (RD-7) : programme, abonnements et création de la classe partent ensemble.
+  if (classeAssuree) classeAssuree.then((ok) => { if (g !== genEcrans) return; assurer = ok ? "reussie" : "echouee"; appliquerDocs(); });
+  // DC-37 : le report des sessions passées tombe à 0 quand tout ce qui attendait à l'ouverture est arrivé au serveur.
+  d.attendreEnvois().then(() => { if (g !== genEcrans) return; report = 0; sauverReport(); majEtatSauvegarde(); }, () => { /* compte changé */ });
   d.suivre({ classe: surClasse, eleves: surEleves, erreur: surErreurLecture });
+  await chargerProgramme();
+  if (g !== genEcrans) return; // déconnexion pendant le chargement
+  programmePret = true;
+  appliquerDocs();
 }
 
 // Déconnexion (DC-10) : plus d'abonnement, plus rien de la classe en mémoire ni à l'écran.
 export function arreterEcrans() {
+  genEcrans++;
   if (donnees) donnees.arreter();
   donnees = null;
   clearTimeout(minuteurAttente);
+  clearInterval(minuteurLiaison);
   enAttente = false; enVol = 0; erreurEcriture = ""; erreurLecture = "";
-  docClasse = null; docsEleves = []; recu = { classe: false, eleves: false };
+  docClasse = null; docsEleves = []; recu = deuxFaux(); repondu = deuxFaux(); dernierServeur = deuxFaux();
+  dejaAJour = false; plancher = { classe: 0, eleves: 0 }; marque = false; assurer = "aucune"; programmePret = false; report = 0;
+  tDebut = 0; tEnLigne = 0; tPremiereAttente = 0; etaitEnLigne = false; nPrecedent = 0; retardAffiche = false;
   attente = new Set(); attenteAffichee = "";
   ui.pret = false;
   ui.sous = { eleves: null, programme: null, mois: null, reglages: null };

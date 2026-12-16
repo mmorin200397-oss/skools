@@ -304,3 +304,152 @@ test("DC-33 : chaque champ devient un chemin et une valeur Firestore (valeur, su
     { chemin: ["masquees"] }, { retirer: ["gs-a-005"] },
   ]);
 });
+
+// ---------- Tranche 3 : hors ligne (DC-36 à DC-40) ----------
+import {
+  peutOuvrir, doitMarquer, liaison, etatSauvegarde, texteAvantClasse, lireReport, compterAttente, envoiRetarde,
+  suiteRefus, texteDeconnexion, clesAEffacer, messageEcriture, MESSAGE_PAR_DEFAUT as DEFAUT, existeAvecReessais,
+} from "../../docs/js/logique.js";
+
+const ouverture = (x = {}) => ({
+  programme: true, marque: false, serveur: { classe: false, eleves: false }, repondu: { classe: true, eleves: true },
+  classePresente: true, assurer: "aucune", ...x,
+});
+const SERVEUR = { classe: true, eleves: true };
+
+test("DC-36 : jamais avant le programme, même avec la classe reçue du serveur", () => {
+  assert.strictEqual(peutOuvrir(ouverture({ programme: false, serveur: SERVEUR })), false);
+  assert.strictEqual(peutOuvrir(ouverture({ programme: false, marque: true })), false);
+});
+
+test("DC-36 : un appareil neuf n'ouvre que par le serveur (RD-3 de la tranche 2)", () => {
+  assert.strictEqual(peutOuvrir(ouverture()), false);
+  assert.strictEqual(peutOuvrir(ouverture({ serveur: { classe: true, eleves: false } })), false);
+  assert.strictEqual(peutOuvrir(ouverture({ serveur: SERVEUR })), true);
+});
+
+test("DC-36 : par le serveur sans document de classe, seulement si assurerClasse a échoué (bandeau), ou n'a pas été lancée", () => {
+  assert.strictEqual(peutOuvrir(ouverture({ serveur: SERVEUR, classePresente: false, assurer: "en-cours" })), false);
+  assert.strictEqual(peutOuvrir(ouverture({ serveur: SERVEUR, classePresente: false, assurer: "echouee" })), true);
+  assert.strictEqual(peutOuvrir(ouverture({ serveur: SERVEUR, classePresente: false, assurer: "aucune" })), true);
+});
+
+test("DC-36 : à l'inscription, assurerClasse réussie avant l'arrivée du document : le verrou attend le document", () => {
+  assert.strictEqual(peutOuvrir(ouverture({ serveur: SERVEUR, classePresente: false, assurer: "reussie" })), false);
+  assert.strictEqual(peutOuvrir(ouverture({ serveur: SERVEUR, classePresente: true, assurer: "reussie" })), true);
+});
+
+test("US-5.1 : un appareil marqué ouvre depuis le cache si la classe y est, liste d'élèves vide comprise", () => {
+  assert.strictEqual(peutOuvrir(ouverture({ marque: true })), true);
+});
+
+test("DC-36 : un appareil marqué attend si la classe manque au cache ou si un abonnement n'a pas répondu", () => {
+  assert.strictEqual(peutOuvrir(ouverture({ marque: true, classePresente: false })), false);
+  assert.strictEqual(peutOuvrir(ouverture({ marque: true, repondu: { classe: true, eleves: false } })), false);
+});
+
+test("DC-36 (RD-1) : la marque n'est posée qu'avec les deux envois du serveur et le document de classe", () => {
+  assert.strictEqual(doitMarquer({ serveur: SERVEUR, classePresente: true }), true);
+  assert.strictEqual(doitMarquer({ serveur: SERVEUR, classePresente: false }), false);
+  assert.strictEqual(doitMarquer({ serveur: { classe: true, eleves: false }, classePresente: true }), false);
+});
+
+test("DC-37 : en ligne quand le serveur a répondu, hors ligne si le navigateur le dit ou si le serveur ne répond plus", () => {
+  const l = (x) => liaison({ navigateurEnLigne: true, aJour: false, dejaAJour: false, depuisMs: 0, ...x });
+  assert.strictEqual(l({ aJour: true, dejaAJour: true }), "en-ligne");
+  assert.strictEqual(l({ navigateurEnLigne: false, aJour: true, dejaAJour: true }), "hors-ligne");
+  assert.strictEqual(l({ dejaAJour: true }), "hors-ligne");
+});
+
+test("DC-37 : sans réponse du serveur, « connexion » pendant 4 s puis hors ligne (wifi sans internet)", () => {
+  const l = (depuisMs) => liaison({ navigateurEnLigne: true, aJour: false, dejaAJour: false, depuisMs });
+  assert.strictEqual(l(3999), "connexion");
+  assert.strictEqual(l(4000), "hors-ligne");
+});
+
+test("US-5.3 : textes de l'indicateur, singulier compris (choix 25)", () => {
+  const e = (x) => etatSauvegarde({ pret: true, liaison: "en-ligne", n: 0, ...x });
+  assert.deepStrictEqual(e({ pret: false }), { texte: "Connexion…", ok: false });
+  assert.deepStrictEqual(e({ liaison: "connexion" }), { texte: "Connexion…", ok: false });
+  assert.deepStrictEqual(e({ liaison: "hors-ligne" }), { texte: "Hors ligne : aucune modification en attente", ok: false });
+  assert.deepStrictEqual(e({ liaison: "hors-ligne", n: 1 }), { texte: "Hors ligne : 1 modification en attente", ok: false });
+  assert.deepStrictEqual(e({ liaison: "hors-ligne", n: 3 }), { texte: "Hors ligne : 3 modifications en attente", ok: false });
+  assert.deepStrictEqual(e({ n: 2 }), { texte: "Enregistrement…", ok: false });
+  assert.deepStrictEqual(e({}), { texte: "Tout est enregistré en ligne", ok: true });
+});
+
+test("DC-36 : un appareil neuf hors ligne dit que la classe viendra au retour du réseau", () => {
+  assert.strictEqual(texteAvantClasse("hors-ligne"), "Hors ligne : ta classe s'affichera au retour du réseau.");
+  assert.strictEqual(texteAvantClasse("connexion"), "Chargement…");
+  assert.strictEqual(texteAvantClasse("en-ligne"), "Chargement…");
+});
+
+test("DC-37 (RD-5) : N = report + écritures de la session, jamais sous le nombre de documents en attente", () => {
+  assert.strictEqual(compterAttente({ report: 3, promesses: 2, plancher: 1 }), 5);
+  assert.strictEqual(compterAttente({ report: 0, promesses: 0, plancher: 2 }), 2);
+  assert.strictEqual(compterAttente({ report: 0, promesses: 0, plancher: 0 }), 0);
+});
+
+test("DC-35 : un report stocké absent ou abîmé vaut 0 (appareil neuf)", () => {
+  assert.strictEqual(lireReport("4"), 4);
+  for (const v of [null, undefined, "", "abc", "-2", "2.5", "1e3", " 3"]) assert.strictEqual(lireReport(v), 0, String(v));
+});
+
+test("DC-39 : le bandeau de retard vient après plus de 20 s d'attente en ligne, comptées depuis le plus récent des deux départs", () => {
+  const r = (x) => envoiRetarde({ liaison: "en-ligne", n: 1, tEnLigne: 0, tPremiereAttente: 0, maintenant: 0, ...x });
+  assert.strictEqual(r({ maintenant: 20000 }), false);
+  assert.strictEqual(r({ maintenant: 20001 }), true);
+  assert.strictEqual(r({ tPremiereAttente: 15000, maintenant: 35000 }), false);
+  assert.strictEqual(r({ tEnLigne: 15000, maintenant: 35001 }), true);
+  assert.strictEqual(r({ maintenant: 60000, liaison: "hors-ligne" }), false);
+  assert.strictEqual(r({ maintenant: 60000, n: 0 }), false);
+});
+
+test("DC-40 : une note refusée sur un élève fait demander au serveur s'il existe encore", () => {
+  const note = { doc: "eleve", id: "e1", champs: { "evals.c1": {} } };
+  assert.strictEqual(suiteRefus(note), "demander");
+  assert.strictEqual(suiteRefus(note, false), "supprime-ailleurs");
+  assert.strictEqual(suiteRefus(note, true), "bandeau");
+  assert.strictEqual(suiteRefus(note, null), "bandeau");
+});
+
+test("DC-40 (reprise 2) : une suppression, une création ou une écriture de la classe refusées donnent le bandeau", () => {
+  assert.strictEqual(suiteRefus({ doc: "eleve", id: "e1", supprimer: true }), "bandeau");
+  assert.strictEqual(suiteRefus({ doc: "eleve", id: "e1", supprimer: true }, false), "bandeau");
+  assert.strictEqual(suiteRefus({ doc: "eleve", id: "e1", creer: { prenom: "Zoé" } }), "bandeau");
+  assert.strictEqual(suiteRefus({ doc: "classe", champs: { nom: "x" } }), "bandeau");
+});
+
+test("DC-39 (reprise 1) : plus de message de quota ; un refus des règles garde son message", () => {
+  assert.strictEqual(messageEcriture({ code: "permission-denied" }), "Modification refusée. Recharge la page.");
+  assert.strictEqual(messageEcriture({ code: "resource-exhausted" }), DEFAUT);
+  assert.strictEqual(messageEcriture(undefined), DEFAUT);
+});
+
+test("Choix 24 : la déconnexion prévient des modifications pas encore en ligne, au singulier comme au pluriel", () => {
+  assert.strictEqual(texteDeconnexion(0), null);
+  assert.strictEqual(texteDeconnexion(1), "1 modification n'est pas encore enregistrée en ligne. Si tu te déconnectes maintenant, elle sera perdue.");
+  assert.strictEqual(texteDeconnexion(4), "4 modifications ne sont pas encore enregistrées en ligne. Si tu te déconnectes maintenant, elles seront perdues.");
+});
+
+test("DC-38 : la déconnexion retire toutes les clés skools: de l'appareil sauf le thème (choix 20)", () => {
+  const cles = ["skools:theme", "skools:recue:A", "skools:attente:A", "skools:recue:B", "skools:effacer", "autre:cle"];
+  assert.deepStrictEqual(clesAEffacer(cles).sort(), ["skools:attente:A", "skools:effacer", "skools:recue:A", "skools:recue:B"]);
+});
+
+// Trouvé à la vérification dans le navigateur : au retour du réseau, le refus arrive avant que Firestore se dise en ligne.
+test("DC-40 : une lecture sur le serveur en échec est refaite une fois en ligne, jusqu'à une réponse ou 20 essais", async () => {
+  const fausse = (reponses, enLigne) => {
+    const appels = { lire: 0, attendre: 0 };
+    const r = existeAvecReessais({
+      lire: async () => reponses[Math.min(appels.lire++, reponses.length - 1)],
+      enLigne: () => enLigne(appels.attendre), attendre: async () => { appels.attendre++; },
+    });
+    return r.then((existe) => ({ existe, ...appels }));
+  };
+  assert.deepStrictEqual(await fausse([false], () => true), { existe: false, lire: 1, attendre: 0 });
+  // Hors ligne pendant 2 attentes, puis en ligne : relue une seule fois, réponse « absent ».
+  assert.deepStrictEqual(await fausse([null, false], (n) => n >= 3), { existe: false, lire: 2, attendre: 3 });
+  // Jamais en ligne : aucune relecture, « inconnu » après 20 attentes.
+  assert.deepStrictEqual(await fausse([null], () => false), { existe: null, lire: 1, attendre: 20 });
+});

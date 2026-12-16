@@ -1,23 +1,36 @@
-// Skools : comptes et connexion (tranche 1), puis les écrans de la classe (tranche 2, ecrans.js).
+// Skools : comptes et connexion (tranche 1), puis les écrans de la classe (tranche 2, ecrans.js), hors ligne (tranche 3).
 // Les textes de cet écran s'affichent par textContent (DC-16). Les règles de sécurité sont dans la base (firebase/firestore.rules).
 import { initializeApp } from "../vendor/firebase-13.5.1/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut,
 } from "../vendor/firebase-13.5.1/firebase-auth.js";
-import { getFirestore, doc, runTransaction, serverTimestamp } from "../vendor/firebase-13.5.1/firebase-firestore.js";
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, terminate, clearIndexedDbPersistence,
+  doc, runTransaction, serverTimestamp,
+} from "../vendor/firebase-13.5.1/firebase-firestore.js";
 import { CONFIG_DEV, CONFIG_REEL, HOTE_REEL } from "./config.js";
-import { choisirConfig, messageErreur, verifierInscription } from "./logique.js";
+import { choisirConfig, messageErreur, verifierInscription, clesAEffacer, CLES } from "./logique.js";
 import { creerDonnees } from "./donnees.js";
 import { demarrerEcrans, arreterEcrans } from "./ecrans.js";
 
 const app = initializeApp(choisirConfig(location.hostname, { dev: CONFIG_DEV, reel: CONFIG_REEL, hoteReel: HOTE_REEL }));
 const auth = getAuth(app); // session gardée sur l'appareil jusqu'à « Se déconnecter » (US-1.5)
 auth.languageCode = "fr";
-const db = getFirestore(app); // cache en mémoire seulement : le hors ligne complet vient en tranche 3
+// DC-35 : documents reçus et écritures en attente gardés sur l'appareil (IndexedDB), cache partagé entre les onglets.
+// Firestore ne démarre qu'à la première lecture ou écriture : l'effacement du démarrage (DC-38) passe avant.
+const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 
 const $ = (id) => document.getElementById(id);
 let mode = "connexion"; // ou "inscription"
 let generation = 0; // change à chaque changement de compte : un ancien passage ne démarre plus les écrans
+let avaitCompte = false; // des écrans ont été ouverts dans cette page : la perte du compte recharge l'onglet (DC-38)
+let enDeconnexion = false; // cet onglet déconnecte lui-même : il se recharge à la fin, pas avant
+let connexionBloquee = false;
+const MESSAGE_BLOQUE = "Ferme les autres onglets de Skools, puis recharge la page.";
+
+const lireCle = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
+const ecrireCle = (cle, valeur) => { try { localStorage.setItem(cle, valeur); } catch { /* stockage refusé */ } };
+const borne = (promesse, ms) => Promise.race([promesse, new Promise((_, non) => setTimeout(() => non(new Error("délai dépassé")), ms))]);
 
 // ---------- Écrans ----------
 function montrer(ecran) {
@@ -32,7 +45,14 @@ function choisirMode(nouveau) {
   $("bouton-compte").textContent = inscription ? "Créer mon compte" : "Se connecter";
   $("mdp").autocomplete = inscription ? "new-password" : "current-password";
   $("aide-mdp").hidden = !inscription;
-  $("message-compte").textContent = "";
+  $("message-compte").textContent = connexionBloquee ? MESSAGE_BLOQUE : "";
+}
+
+// DC-38 : un autre compte ne doit pas s'ouvrir sur les données du précédent tant que l'appareil n'est pas effacé.
+function bloquerConnexion() {
+  connexionBloquee = true;
+  $("message-compte").textContent = MESSAGE_BLOQUE;
+  $("bouton-compte").disabled = true;
 }
 
 // ---------- Données ----------
@@ -45,33 +65,66 @@ async function assurerClasse(uid) {
   });
 }
 
-// DC-10 (provisoire jusqu'à la tranche 6) : plus d'abonnement ni de classe à l'écran, puis fin de la session Firebase.
-async function deconnecter() {
-  arreterEcrans();
+// DC-38 : efface le cache de l'appareil (tous les comptes), puis les clés de Skools sauf le thème. true si tout est effacé.
+async function effacerAppareil() {
   try {
-    await signOut(auth);
+    await borne(clearIndexedDbPersistence(db), 3000);
   } catch {
-    montrer("compte");
-    $("message-compte").textContent = messageErreur(undefined);
+    return false; // un autre onglet garde la base ouverte : skools:effacer reste posé
   }
+  try {
+    const cles = [];
+    for (let i = 0; i < localStorage.length; i++) cles.push(localStorage.key(i));
+    clesAEffacer(cles).forEach((c) => localStorage.removeItem(c));
+  } catch { /* stockage refusé : rien à retirer */ }
+  return true;
 }
+
+// DC-38 : « Se déconnecter » efface l'appareil, dans cet ordre ; la page se recharge, car Firestore arrêté ne resert plus.
+async function deconnecter() {
+  enDeconnexion = true;
+  ecrireCle(CLES.effacer, "1");
+  arreterEcrans();
+  try { await borne(terminate(db), 3000); } catch { /* l'effacement le dira */ }
+  try { await signOut(auth); } catch { /* session locale : rien d'autre à faire */ }
+  await effacerAppareil();
+  location.reload();
+}
+
+// Au démarrage, une déconnexion pas finie se termine avant toute connexion (DC-38).
+const demarrage = (async () => {
+  if (lireCle(CLES.effacer) !== "1") return true;
+  await auth.authStateReady();
+  if (auth.currentUser) {
+    try { await signOut(auth); } catch { /* réessayée au prochain démarrage */ }
+  }
+  return effacerAppareil();
+})();
 
 // ---------- Connexion ----------
 onAuthStateChanged(auth, async (utilisateur) => {
   const passage = ++generation;
-  arreterEcrans();
-  if (!utilisateur) {
-    montrer("compte");
+  // Compte disparu dans un autre onglet, ou session coupée : recharger ferme le cache de cette page (DC-38, choix 27).
+  if (!utilisateur && avaitCompte && !enDeconnexion) {
+    location.reload();
     return;
   }
-  montrer("app");
-  try {
-    await assurerClasse(utilisateur.uid);
-  } catch {
-    // Sans réseau, la classe sera lue au retour du réseau ; l'écran reste sur « Chargement… » (tranche 3 : hors ligne).
-  }
+  arreterEcrans();
+  const appareilPropre = await demarrage;
   if (passage !== generation) return; // le compte a changé pendant l'attente
-  demarrerEcrans({ donnees: creerDonnees(db, utilisateur.uid), mail: utilisateur.email, surDeconnexion: deconnecter });
+  if (!utilisateur || !appareilPropre) {
+    montrer("compte");
+    if (!appareilPropre) bloquerConnexion();
+    return;
+  }
+  avaitCompte = true;
+  montrer("app");
+  const uid = utilisateur.uid;
+  // DC-36 : la classe n'est créée que si cet appareil ne l'a jamais reçue ; les écrans n'attendent pas la transaction.
+  const marque = lireCle(CLES.recue(uid)) === "1";
+  // Tenue par true si la classe existe sur le serveur, false sinon (réseau absent : le verrou attend le serveur).
+  const classeAssuree = marque ? null : assurerClasse(uid).then(() => true, () => false);
+  demarrerEcrans({ donnees: creerDonnees(db, uid), mail: utilisateur.email, surDeconnexion: deconnecter, marque, classeAssuree });
 });
 
 $("onglet-connexion").addEventListener("click", () => choisirMode("connexion"));
@@ -79,6 +132,7 @@ $("onglet-inscription").addEventListener("click", () => choisirMode("inscription
 
 $("form-compte").addEventListener("submit", async (evenement) => {
   evenement.preventDefault();
+  if (connexionBloquee) return;
   const mail = $("mail").value.trim();
   const mdp = $("mdp").value;
   const message = $("message-compte");
@@ -99,6 +153,6 @@ $("form-compte").addEventListener("submit", async (evenement) => {
   } catch (e) {
     message.textContent = messageErreur(e?.code);
   } finally {
-    bouton.disabled = false;
+    bouton.disabled = connexionBloquee;
   }
 });

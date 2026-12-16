@@ -258,3 +258,75 @@ export function ecrituresEntre(avant, apres) {
   }
   return ops;
 }
+
+// ---------- Tranche 3 : hors ligne (DC-35 à DC-40) ----------
+// DC-35 : clés de l'appareil, sans prénom ni note.
+export const CLES = { effacer: "skools:effacer", recue: (uid) => `skools:recue:${uid}`, attente: (uid) => `skools:attente:${uid}` };
+
+// DC-36 : le verrou « Chargement… » s'ouvre par le serveur, ou par le cache sur un appareil qui a déjà reçu la classe.
+// assurer : création de la classe "aucune" (pas lancée), "en-cours", "reussie" (le document va arriver) ou "echouee".
+export function peutOuvrir({ programme, marque, serveur, repondu, classePresente, assurer }) {
+  if (!programme) return false;
+  if (serveur.classe && serveur.eleves && (classePresente || assurer === "echouee" || assurer === "aucune")) return true;
+  return !!marque && repondu.classe && repondu.eleves && classePresente;
+}
+// DC-36 (RD-1) : « classe reçue sur cet appareil » seulement avec le document de classe venu du serveur.
+export const doitMarquer = ({ serveur, classePresente }) => !!(serveur.classe && serveur.eleves && classePresente);
+
+// DC-37 : 4 s sans réponse du serveur au démarrage valent « hors ligne » (wifi d'école sans internet).
+export const DELAI_CONNEXION = 4000;
+export function liaison({ navigateurEnLigne, aJour, dejaAJour, depuisMs }) {
+  if (!navigateurEnLigne) return "hors-ligne";
+  if (aJour) return "en-ligne";
+  if (dejaAJour || depuisMs >= DELAI_CONNEXION) return "hors-ligne";
+  return "connexion";
+}
+const modifications = (n) => `${n} modification${n > 1 ? "s" : ""}`;
+export function etatSauvegarde({ pret, liaison: l, n }) {
+  if (!pret || l === "connexion") return { texte: "Connexion…", ok: false };
+  if (l === "hors-ligne") return { texte: `Hors ligne : ${n > 0 ? modifications(n) : "aucune modification"} en attente`, ok: false };
+  return n > 0 ? { texte: "Enregistrement…", ok: false } : { texte: "Tout est enregistré en ligne", ok: true };
+}
+export const texteAvantClasse = (l) => (l === "hors-ligne" ? "Hors ligne : ta classe s'affichera au retour du réseau." : "Chargement…");
+
+// DC-37 (RD-5) : N = report des sessions passées + écritures de cette session, au moins les documents marqués en attente.
+export function lireReport(texte) {
+  return typeof texte === "string" && /^\d{1,6}$/.test(texte) ? Number(texte) : 0;
+}
+export const compterAttente = ({ report, promesses, plancher }) => Math.max(report + promesses, plancher);
+
+// DC-39 : des écritures qui attendent en ligne depuis plus de 20 s, comptées depuis le plus récent des deux départs.
+export const DELAI_RETARD = 20000;
+export const envoiRetarde = ({ liaison: l, n, tEnLigne, tPremiereAttente, maintenant }) =>
+  l === "en-ligne" && n > 0 && maintenant - Math.max(tEnLigne, tPremiereAttente) > DELAI_RETARD;
+
+// DC-40 : seule une modification d'un élève existant demande au serveur s'il existe encore.
+export function suiteRefus(op, existe) {
+  if (!op || op.doc !== "eleve" || op.creer || op.supprimer) return "bandeau";
+  if (existe === undefined) return "demander";
+  return existe === false ? "supprime-ailleurs" : "bandeau";
+}
+// DC-40 : au retour du réseau, le refus peut arriver avant que Firestore se dise en ligne, et sa lecture échoue (null) :
+// elle est refaite une fois l'appli en ligne, à chaque attente (1 s), 20 fois au plus.
+export async function existeAvecReessais({ lire, enLigne, attendre, essais = 20 }) {
+  let existe = await lire();
+  for (let i = 0; existe === null && i < essais; i++) {
+    await attendre();
+    if (enLigne()) existe = await lire();
+  }
+  return existe;
+}
+// DC-29 et DC-39 : le quota n'a plus de message à lui (Firestore réessaie sans le dire à l'appli).
+export function messageEcriture(e) {
+  return e && e.code === "permission-denied" ? "Modification refusée. Recharge la page." : MESSAGE_PAR_DEFAUT;
+}
+
+// Choix 24 : la déconnexion prévient des modifications pas encore en ligne.
+export function texteDeconnexion(n) {
+  if (!(n > 0)) return null;
+  return n > 1
+    ? `${n} modifications ne sont pas encore enregistrées en ligne. Si tu te déconnectes maintenant, elles seront perdues.`
+    : "1 modification n'est pas encore enregistrée en ligne. Si tu te déconnectes maintenant, elle sera perdue.";
+}
+// DC-38 : après « Se déconnecter », plus aucune clé de Skools sur l'appareil, sauf le thème (choix 20).
+export const clesAEffacer = (cles) => cles.filter((c) => c.startsWith("skools:") && c !== "skools:theme");
