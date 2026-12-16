@@ -6,7 +6,7 @@ import {
   NIVEAUX, IDS_NIVEAUX, MOIS, esc, ordreMois, aujourdhui, couper, egal,
   etatDepuisDocs, ecrituresEntre, nouvelleEvaluation, verifierPrenom, verifierPrenoms,
   CLES, peutOuvrir, doitMarquer, liaison, etatSauvegarde, texteAvantClasse, lireReport, compterAttente, envoiRetarde,
-  suiteRefus, messageEcriture, texteDeconnexion, existeAvecReessais,
+  suiteRefus, messageEcriture, texteDeconnexion, existeAvecReessais, creerGuichet,
 } from "./logique.js";
 
 /* =====================================================================
@@ -896,24 +896,33 @@ function fermerFeuille() {
   const f = $("#feuille");
   if (f.open) { try { f.close(); } catch { f.removeAttribute("open"); } }
 }
+// ANO-1 : réponse prise au clic ; l'événement « close » (Échap, arrêt des écrans) ne sert qu'à répondre « non ».
+const guichetConfirmation = creerGuichet();
 function confirmer({ titre, texte = "", ok = "Confirmer", danger = false }) {
   return new Promise(resolve => {
     const d = $("#confirmation");
+    const repondre = guichetConfirmation.ouvrir(oui => {
+      d.removeEventListener("click", clic);
+      d.removeEventListener("close", surFermeture);
+      if (d.open) d.close();
+      d.innerHTML = "";
+      resolve(oui);
+    });
     d.innerHTML = `<div class="confirm-corps">
       <h2 id="confirm-titre">${esc(titre)}</h2>${texte ? `<p>${esc(texte)}</p>` : ""}
       <div class="confirm-actions">
         <button type="button" class="bouton secondaire" data-reponse="non">Annuler</button>
         <button type="button" class="bouton ${danger ? "danger-plein" : ""}" data-reponse="oui">${esc(ok)}</button>
       </div></div>`;
-    let reponse = false;
-    const clic = e => {
+    function clic(e) {
       const b = e.target.closest("[data-reponse]");
-      if (b) { reponse = b.dataset.reponse === "oui"; d.close(); }
-      else if (e.target === d) d.close();
-    };
-    const fin = () => { d.removeEventListener("click", clic); d.removeEventListener("close", fin); d.innerHTML = ""; resolve(reponse); };
+      if (b) repondre(b.dataset.reponse === "oui");
+      else if (e.target === d) repondre(false);
+    }
+    // Un « close » en retard d'une fenêtre déjà répondue ne ferme pas celle-ci, rouverte entre-temps.
+    function surFermeture() { if (!d.open) repondre(false); }
     d.addEventListener("click", clic);
-    d.addEventListener("close", fin);
+    d.addEventListener("close", surFermeture);
     try { d.showModal(); } catch { d.setAttribute("open", ""); }
     const annuler = d.querySelector('[data-reponse="non"]');
     if (annuler) annuler.focus();

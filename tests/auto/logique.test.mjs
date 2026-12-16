@@ -482,3 +482,45 @@ test("DC-40 : une lecture sur le serveur en échec est refaite une fois en ligne
   // Jamais en ligne : aucune relecture, « inconnu » après 20 attentes.
   assert.deepStrictEqual(await fausse([null], () => false), { existe: null, lire: 1, attendre: 20 });
 });
+
+// ANO-1 du testeur (tranche 3) : « Annuler » sur la déconnexion, puis « Supprimer » sur un élève, déconnectait.
+// La fenêtre de confirmation attendait l'événement « close », qui peut tarder ou manquer : l'ancienne demande restait
+// ouverte et prenait la réponse suivante. La réponse est donc prise au clic, et une demande nouvelle clôt l'ancienne.
+import { creerGuichet } from "../../docs/js/logique.js";
+
+const demande = (guichet) => {
+  let reponse;
+  const repondre = guichet.ouvrir((v) => { reponse = v; });
+  return { repondre, lue: () => reponse };
+};
+
+test("ANO-1 : une confirmation reçoit une seule réponse, la première", () => {
+  const g = creerGuichet();
+  const a = demande(g);
+  assert.strictEqual(a.lue(), undefined);
+  a.repondre(false);
+  a.repondre(true);
+  assert.strictEqual(a.lue(), false);
+});
+
+test("ANO-1 : une confirmation nouvelle répond « non » à celle restée ouverte, qui ne prend plus la réponse suivante", () => {
+  const g = creerGuichet();
+  const deconnexion = demande(g);
+  const suppression = demande(g);
+  assert.strictEqual(deconnexion.lue(), false);
+  suppression.repondre(true);
+  deconnexion.repondre(true); // fermeture tardive de l'ancienne fenêtre
+  assert.strictEqual(suppression.lue(), true);
+  assert.strictEqual(deconnexion.lue(), false);
+});
+
+test("ANO-1 : après une réponse, la demande suivante est indépendante", () => {
+  const g = creerGuichet();
+  const a = demande(g);
+  a.repondre(false);
+  const b = demande(g);
+  assert.strictEqual(b.lue(), undefined);
+  b.repondre(true);
+  assert.strictEqual(a.lue(), false);
+  assert.strictEqual(b.lue(), true);
+});

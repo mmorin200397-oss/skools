@@ -337,3 +337,23 @@ export const clesAEffacer = (cles) => cles.filter((c) => c.startsWith("skools:")
 export function demarrageAppareil({ drapeau, connecte, cles }) {
   return { deconnecter: drapeau && connecte, effacer: drapeau || (!connecte && clesAEffacer(cles).length > 0) };
 }
+
+// ANO-1 (contre-vérification de la tranche 3) : une seule confirmation à la fois. La réponse est prise au clic, pas à
+// l'événement « close » de la fenêtre, qui peut tarder ou manquer ; une demande nouvelle répond « non » à l'ancienne.
+export function creerGuichet() {
+  let enCours = null;
+  return {
+    ouvrir(resoudre) {
+      if (enCours) enCours(false);
+      let fait = false;
+      const repondre = (oui) => {
+        if (fait) return;
+        fait = true;
+        if (enCours === repondre) enCours = null;
+        resoudre(oui);
+      };
+      enCours = repondre;
+      return repondre;
+    },
+  };
+}
