@@ -1,0 +1,132 @@
+# Skools : spécification V1 (en ligne, un compte par instit)
+
+## Contexte
+- Skools suit les compétences des élèves de maternelle (PS, MS, GS), élève par élève : l'instit note un niveau par compétence (pas acquis, entraînement, mieux, quelques erreurs, acquis).
+- Née pour une enseignante, l'appli est demandée par ses collègues : moins de 20 instits la première année.
+- Avant la V1 : une page unique (artifact Claude, copie Netlify), GS seulement, données sur l'appareil ou dans Claude. Personne ne l'utilise en vrai : la V1 repart de zéro, sans reprise de données.
+- V1 : appli installable (PWA) ouverte une fois depuis une adresse web, qui se met à jour seule ; un compte par instit ; données en ligne, synchronisées entre ses appareils et utilisables sans réseau en classe.
+- Privé : les élèves d'une instit (prénoms, niveaux, évaluations) ne sont visibles que par elle.
+- Coût : 0 € pour l'administrateur comme pour les instits.
+
+## Hors périmètre V1
+- Classe partagée entre deux instits (temps partiel, décharge) : V2 si demandé.
+- Passage à l'année scolaire suivante (archiver l'année, nouvelle classe) : V2, avant septembre 2027.
+- Plusieurs classes par compte.
+- Connexion par Google ou par lien reçu par mail.
+- Écran d'administration : l'administrateur passe par la console Firebase.
+- Reprise des données de l'ancienne version. L'artifact Claude et le site Netlify ne sont pas modifiés.
+- Chiffrement de bout en bout (personne d'autre, même l'administrateur, ne peut lire).
+- L'ancien programme GS repris d'un blog : retiré, remplacé par les listes fournies par l'équipe (US-7).
+
+---
+
+## US-1 : Créer mon compte et me connecter
+**En tant qu'**instit, **je veux** un compte à mon nom, **afin de** retrouver ma classe où que je sois.
+
+Critères d'acceptation :
+- [ ] Depuis l'écran d'accueil, « Créer un compte » demande un mail et un mot de passe (8 caractères au moins) ; le compte créé, l'instit arrive dans un espace vide qui l'invite à créer sa classe.
+- [ ] Un mail déjà utilisé est refusé avec un message en français.
+- [ ] La connexion se fait par mail + mot de passe. Une erreur affiche « Mail ou mot de passe incorrect », sans dire lequel des deux.
+- [ ] « Mot de passe oublié » envoie un mail de réinitialisation ; après réinitialisation, l'instit se connecte avec le nouveau mot de passe et retrouve sa classe.
+- [ ] Une fois connectée, l'instit le reste à chaque ouverture de l'appli, jusqu'à ce qu'elle se déconnecte (vérifié après 7 jours sans ouverture).
+- [ ] « Se déconnecter » (Réglages) ramène à l'écran de connexion ; ensuite, sur cet appareil, aucun prénom ni évaluation n'est lisible, même hors ligne.
+
+## US-2 : Installer l'appli une fois et recevoir les corrections
+**En tant qu'**instit, **je veux** installer Skools sur l'écran d'accueil, **afin de** ne plus chercher le lien et d'avoir toujours la dernière version.
+
+Critères d'acceptation :
+- [ ] Depuis l'adresse de l'appli, l'instit l'installe sur l'écran d'accueil : Chrome sur Android (« Installer l'application »), Safari sur iPhone et iPad (« Sur l'écran d'accueil »). Une page d'aide dans l'appli montre les deux façons.
+- [ ] Ouverte depuis son icône, l'appli s'affiche en plein écran, sans barre d'adresse.
+- [ ] Après la publication d'une nouvelle version, l'appli installée l'utilise au plus tard au deuxième lancement, sans rien réinstaller, et sans rien perdre.
+
+## US-3 : Voir mes élèves, et seulement les miens
+**En tant qu'**instit, **je veux** que personne d'autre ne voie mes élèves, **afin de** protéger les enfants de ma classe.
+
+Critères d'acceptation :
+- [ ] Une instit ne voit que les élèves créés avec son compte.
+- [ ] Test automatique sur le projet de développement, avec deux comptes inventés A et B : B et un visiteur non connecté lisent zéro donnée de A et ne peuvent rien écrire, modifier ni supprimer chez A.
+- [ ] Un élève a un prénom (obligatoire, 40 caractères au plus) et un niveau. L'appli ne demande ni nom de famille ni date de naissance.
+
+## US-4 : Retrouver ma classe sur tous mes appareils
+**En tant qu'**instit, **je veux** la même classe sur mon téléphone, ma tablette et mon ordinateur, **afin de** noter là où je suis et de ne rien perdre si un appareil casse.
+
+Critères d'acceptation :
+- [ ] Sur un nouvel appareil, se connecter suffit pour retrouver toute la classe (élèves, évaluations, réglages, programme personnalisé).
+- [ ] Une évaluation notée sur un appareil en ligne apparaît sur un autre appareil en ligne, connecté au même compte, en moins de 10 secondes, sans recharger.
+- [ ] Les évaluations notées sur deux appareils, sur des compétences différentes, sont toutes gardées, même notées hors ligne en même temps.
+- [ ] Si la même compétence du même élève est notée sur deux appareils hors ligne, la note arrivée en dernier sur le serveur l'emporte (cas rare, accepté) et l'appli ne montre pas d'erreur.
+
+## US-5 : Noter sans réseau en classe
+**En tant qu'**instit, **je veux** noter même sans wifi, **afin de** ne pas dépendre du réseau de l'école.
+
+Critères d'acceptation :
+- [ ] Sans réseau, l'appli installée s'ouvre et affiche la classe, si l'instit s'y est connectée une fois sur cet appareil.
+- [ ] Les évaluations notées hors ligne restent sur l'appareil et partent seules au retour du réseau, sans action de l'instit.
+- [ ] Un indicateur dit « Hors ligne : N modifications en attente » ou « Tout est enregistré en ligne ».
+- [ ] Fermer l'appli hors ligne, puis la rouvrir en ligne, envoie les modifications en attente : rien n'est perdu.
+
+## US-6 : Choisir le niveau de chaque élève
+**En tant qu'**instit de classe simple ou à double niveau, **je veux** donner un niveau à chaque élève, **afin d'**évaluer chacun sur le programme de son niveau.
+
+Critères d'acceptation :
+- [ ] À la création de sa classe, l'instit coche le ou les niveaux de sa classe (PS, MS, GS) ; elle peut les changer ensuite dans Réglages.
+- [ ] Chaque élève a un niveau parmi ceux de la classe ; sa fiche ne montre que les compétences de son niveau.
+- [ ] Dans une classe à plusieurs niveaux, les onglets Programme et Mois se filtrent par niveau.
+- [ ] Changer le niveau d'un élève demande une confirmation et n'efface aucune évaluation déjà faite.
+
+## US-7 : Évaluer sur les programmes de l'équipe
+**En tant qu'**instit, **je veux** les listes de compétences de mon équipe pour la PS, la MS et la GS, **afin d'**évaluer sur ce que nous enseignons vraiment.
+
+Critères d'acceptation :
+- [ ] Les programmes PS, MS et GS viennent des listes fournies par l'équipe, rangées par domaine.
+- [ ] Chaque compétence a un identifiant stable qui commence par son niveau (`ps-`, `ms-`, `gs-`). Corriger un libellé ou ajouter une compétence ne fait perdre aucune évaluation.
+- [ ] L'ancien programme GS repris d'un blog n'apparaît nulle part : ni dans l'appli, ni dans le code, ni dans l'historique Git (test automatique).
+- [ ] Les personnalisations d'aujourd'hui marchent comme avant et sont propres à chaque compte : modifier un libellé ou un exemple, masquer une compétence, en ajouter une, choisir ses mois.
+
+## US-8 : Supprimer mon compte et savoir ce qui est gardé
+**En tant qu'**instit, **je veux** savoir quelles données sont gardées et pouvoir tout supprimer, **afin de** respecter les familles.
+
+Critères d'acceptation :
+- [ ] Une page « Tes données » dit : ce qui est gardé (mail, prénoms, niveaux, évaluations), où (pays des serveurs), qui peut y accéder, comment tout supprimer.
+- [ ] Réglages > « Supprimer mon compte » demande une confirmation, puis supprime toutes ses données en ligne et son compte. Un test le vérifie : plus aucun document à son nom, et la connexion échoue ensuite.
+- [ ] « Télécharger mes données » donne un fichier avec toute sa classe, qu'elle peut réimporter dans son compte.
+
+## US-9 : Garder la fiche à imprimer
+**En tant qu'**instit, **je veux** imprimer ou télécharger la fiche d'un enfant, **afin de** la montrer aux parents.
+
+Critères d'acceptation :
+- [ ] La fiche d'un élève s'imprime et se télécharge comme aujourd'hui, avec les compétences de son niveau.
+
+---
+
+## Exigences générales
+Ce qui n'est pas fixé ici ne sera pas testé. Le numéro `EG-n` d'un sujet ne change jamais.
+- [ ] **EG-1 Volume** : une classe de 32 élèves dont chaque compétence de son niveau (environ 320) est évaluée, avec 10 niveaux d'historique : les critères des US tiennent, et chaque document en ligne reste sous 500 Ko (la limite est 1 Mio).
+- [ ] **EG-2 Temps de réponse** : avec ce volume, l'appli installée affiche la classe moins de 3 s après le lancement, en ligne comme hors ligne ; une note s'affiche moins de 0,5 s après le toucher (pire de 10 mesures sur une tablette de l'équipe).
+- [ ] **EG-3 Fiabilité** : une note s'enregistre sur l'appareil au moment du toucher : fermer l'appli juste après ne la perd pas, en ligne comme hors ligne.
+- [ ] **EG-4 Navigateurs** : Safari sur iPhone et iPad, Chrome sur Android, Chrome et Edge sur ordinateur, dans leur version du jour de la recette.
+- [ ] **EG-5 Sécurité** : les règles d'accès en ligne sont prouvées par le test d'US-3. Le dépôt public ne contient que la configuration web de Firebase, publique par nature ; aucune clé d'administration, aucun mot de passe, aucune donnée d'élève.
+- [ ] **EG-6 Coût** : 0 € par mois. Firebase sans moyen de paiement enregistré (offre Spark : au-delà des quotas, le service s'arrête au lieu de facturer), GitHub Pages gratuit. Usage mesuré de 20 instits : moins de 10 % des quotas du jour (50 000 lectures, 20 000 écritures).
+- [ ] **EG-7 Données personnelles** : prénoms, niveaux et évaluations stockés en Europe (Paris). Les comptes des instits (mail, mot de passe chiffré) sont gérés par Firebase Authentication, qui ne fonctionne qu'aux États-Unis ; la page « Tes données » le dit. Seuls les prénoms identifient un élève ; tout se supprime d'un bouton (US-8).
+- **EG-8 Accessibilité** : pas d'exigence en plus d'aujourd'hui (boutons de 44 px au moins).
+- **EG-9 Disponibilité** : pas d'exigence chiffrée (offre gratuite sans garantie) ; le mode hors ligne (US-5) couvre les coupures.
+- [ ] **EG-10 Échanges** : export et import d'un fichier de sauvegarde de toute la classe (US-8).
+
+---
+
+## Choix par défaut (à contester !)
+1. **Connexion** : mail + mot de passe seulement. Pas de lien reçu par mail : sur iPhone, il s'ouvre dans Safari au lieu de l'appli installée.
+2. **Vérification du mail** : un mail de vérification est envoyé à l'inscription, sans bloquer l'usage.
+3. **Inscription** : libre, sans validation par l'administrateur.
+4. **Un compte = une classe**, celle de l'année en cours.
+5. **Rangement en ligne** : un document par élève, plus un document pour la classe (niveaux, réglages, personnalisations), pour rester loin de la limite de 1 Mio par document.
+6. **Conflit** sur une même compétence notée hors ligne sur deux appareils : la dernière arrivée au serveur gagne.
+7. **Bibliothèque Firebase** copiée dans le dépôt à une version figée (pas de chargement depuis internet), pour que l'appli marche hors ligne. C'est une dépendance.
+8. **Base en ligne** à Paris (europe-west9).
+9. **Deux projets Firebase** : un de développement (tests, données inventées), un réel. L'administrateur les crée avec son compte Google.
+10. **Déconnexion** : efface les données de l'appareil, pour un appareil prêté ou partagé.
+11. **Mises à jour** : prises au lancement suivant, sans message.
+12. **Ancienne version** (artifact Claude, site Netlify) : laissée telle quelle ; retirée à la mise en service, avec l'accord de l'administrateur.
+13. **Interface** : celle d'aujourd'hui (onglets Élèves, Programme, Mois, Réglages), plus l'écran de connexion et la page « Tes données ».
+14. **Format des programmes** : le JSON d'aujourd'hui (domaines, sous-domaines, compétences, exemple et périodes en option), plus le niveau ; identifiants du type `gs-langage-001`.
+15. **Hébergement** : les pages de l'appli dans `docs/`, publiées par GitHub Pages depuis un dépôt public, sans donnée ni secret.

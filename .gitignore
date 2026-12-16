@@ -1,0 +1,12 @@
+# Ancienne version (contient l'ancien programme repris d'un blog) : jamais dans Git, le dépôt sera public
+ancienne-version/
+*.zip
+# Fichiers jetables et sauvegardes locales
+_local/
+# Réglages des sessions Claude
+.claude/
+# Secrets et dépendances éventuelles
+.env
+node_modules/
+# Données de test jetables
+tests/donnees-*/
