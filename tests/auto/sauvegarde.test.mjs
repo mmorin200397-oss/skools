@@ -223,6 +223,12 @@ test("Choix 48 et DC-61 : copie d'abord, lecture sur le serveur, phase 1 attendu
   assert.deepStrictEqual(e.journal, ["copie", "attente", "lecture", "envoi1:s1", "envoi1:s2,local", "envoi1:classe", "envoi2:n1,n2,n3"], "s1, inconnu de l'appareil, part seul");
 });
 
+test("US-8.3 : un seul élève importé s'écrit au singulier", async () => {
+  const etat = etatImporte();
+  etat.eleves = etat.eleves.slice(0, 1);
+  assert.deepStrictEqual(await importer(etat, etapesImport()), { ok: true, message: "Sauvegarde importée : 1 élève." });
+});
+
 test("Choix 48 : si la copie de la classe actuelle ne se télécharge pas, rien n'est écrit", async () => {
   const e = etapesImport();
   e.copier = () => { e.journal.push("copie ratée"); return false; };

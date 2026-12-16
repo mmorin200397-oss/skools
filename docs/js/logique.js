@@ -640,7 +640,8 @@ export async function importer(etatImporte, e) {
   const r2 = await envoyerLots(plan.phase2, e, 60000);
   if (r2 === "delai") return { ok: false, message: "L'import attend le réseau. Il se terminera seul au retour du réseau, même si tu fermes l'appli." };
   if (r2 === "refus") return { ok: false, message: IMPORT_REFUSE };
-  return { ok: true, message: `Sauvegarde importée : ${etatImporte.eleves.length} élèves.` };
+  const n = etatImporte.eleves.length;
+  return { ok: true, message: `Sauvegarde importée : ${n} ${n === 1 ? "élève" : "élèves"}.` };
 }
 
 // DC-62, choix 41 et 46 : étapes données par l'appli (reauthentifier, attendreEnvois, lireServeur, elevesAppareil,
