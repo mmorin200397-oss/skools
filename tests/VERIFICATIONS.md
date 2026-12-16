@@ -166,3 +166,22 @@ Boîte noire dans le navigateur intégré (onglets déjà connectés au compte d
 - **Cause d'ANO-1 et ANO-2 vérifiée** : `showModal()` puis `close()` sur `#confirmation`, écouteur « close » : reçu en moins de 1,2 s dans l'onglet au premier plan, jamais reçu dans un onglet en arrière-plan. Un vrai appareil, qui montre la page, reçoit l'événement ; les corrections rendent l'appli indépendante de ce délai.
 - **Non vérifié dans la tranche** : impression réelle, vrai appareil (tablette, téléphone), bandeau « Ta classe n'a pas pu être créée », marque « en attente d'envoi » sans réseau. Pas de test automatique pour `ecrans.js`, `donnees.js` et `app.js` (code du navigateur) : les corrections d'ANO-1 et ANO-2 n'ont pas de test rouge, leur preuve est le rejeu ci-dessus.
 - **À reprendre en tranche 3** : 1) le message « Trop de modifications aujourd'hui » (DC-29) ne peut pas apparaître : la bibliothèque Firebase traite `RESOURCE_EXHAUSTED` comme passager et réessaie sans fin (`__PRIVATE_isPermanentError` le range avec `UNAVAILABLE`) ; l'écran reste sur « Enregistrement… ». 2) Dans `enregistrer()`, la condition « élève supprimé ailleurs » doit exclure les suppressions (`!op.supprimer`) : une suppression refusée dirait « supprimé sur un autre appareil » au lieu du bandeau.
+
+## Tranche 3 : hors ligne
+
+### Revue de conception
+- **Qui, quand** : agent `relecteur-conception`, 2026-12-16, commit de départ `4032cf3`, code non écrit.
+- **Reçues** : 9 remarques (RD-1 à RD-4 majeures ; RD-5 à RD-9 mineures).
+- **Traitées** :
+  - RD-1 : la marque « classe reçue » n'est posée que si le serveur a envoyé les deux abonnements avec le document de classe ; sans marque, `assurerClasse` repart (DC-36).
+  - RD-2 : l'ouverture de la page sans réseau, programme compris, part au service worker de la tranche 7 (ligne de `PLAN.md`) ; US-5.1 ne se coche qu'après (DC-34).
+  - RD-3 : déconnexion en 6 étapes dans un ordre fixé, `skools:effacer` repris au démarrage, bouton « Se connecter » inactif si l'effacement échoue encore (DC-38).
+  - RD-4 : preuve complétée (confirmation, effacement bloqué, deux onglets, élève supprimé hors ligne, EG-2 au volume d'EG-1) ; ce qui n'est pas prouvable est listé (DC-45).
+  - RD-5 : N = report lu une fois + promesses de la session, avec génération et plancher (DC-37).
+  - RD-6 : refus d'écriture décidé par une lecture sur le serveur, `suiteRefus` pure (DC-40).
+  - RD-7 : horloge des 4 s et départ en parallèle du programme et des abonnements (DC-36, DC-37).
+  - RD-8 : outil d'essai `docs/essai-hors-ligne-sw.js`, exclu par `.gitignore`, trois modes (DC-45).
+  - RD-9 : EG-2 « note affichée » mesurée ; phrase sur l'ordre des appels corrigée après la contre-relecture (DC-34).
+- **Écartées** : aucune.
+- **Contre-relecture** (même agent, 2026-12-16) : RD-1 à RD-8 fermées ; RD-9 en partie, la note disait à tort que l'écran est mis à jour avant `enregistrer()`. Phrase corrigée. Aucun défaut nouveau, verdict « conception acceptée ».
+- **Choix à valider par l'utilisateur** : 24 à 28 dans `SPEC.md`.
