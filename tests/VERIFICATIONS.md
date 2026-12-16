@@ -48,3 +48,32 @@
 | Console | deux erreurs 400 du navigateur, une par refus volontaire (mauvais mot de passe, mail déjà pris) ; aucune au rechargement |
 | DC-17 : élève ajouté sans réseau | **non vérifié** : le navigateur intégré ne coupe pas le réseau. À faire à la tranche 3 (hors ligne) ou par le testeur |
 | US-1.5 : 7 jours | **non vérifiable** dans la tranche (DC-18) |
+
+### Relecture du code (2026-12-16)
+- **code-review** (niveau high, avant le commit, sur `docs/js`, `docs/index.html`, `firebase/firestore.rules` et les trois tests) : 4 remarques.
+  - Importante, corrigée : l'abonnement aux élèves pouvait rester actif en double si le compte changeait pendant l'attente de la classe. Un numéro de passage vérifié après l'attente l'empêche (`app.js`).
+  - Mineure, corrigée : dans `regles-acces.test.mjs`, un élève de A absent faisait échouer en cascade les tests d'isolement, avec un message trompeur.
+  - Mineure, corrigée : nettoyage incomplet du test si une règle trop large laissait écrire.
+  - Mineure, écartée : un prénom fait seulement de caractères invisibles est accepté. Raison : sans danger (affiché par `textContent`), et l'instit le voit et le supprime.
+- **security-review** (sur le commit `5b78fee`) : aucune faille de confiance 8 ou plus. Règles : tout passe par `request.auth.uid == uid`, aucune règle générique, aucune requête sur tous les élèves. Page : aucun `innerHTML`, aucun script tiers, aucun secret. Remarque sous le seuil, gardée telle quelle : « Ce mail est déjà utilisé » révèle qu'un compte existe ; c'est le message exigé par US-1.2, et le prix de l'inscription libre (choix 3).
+
+### Contre-vérification indépendante (agent `testeur`, 2026-12-16, commit `5b78fee`)
+Boîte noire sur 127.0.0.1:3232, projet de dev, Edge sans fenêtre (`playwright-cli`, profil à part), sans lire le code ni ce registre. Captures et sortie dans `_local/2026-12-16-testeur/` (hors Git).
+
+| Critère | Verdict | Preuve |
+|---|---|---|
+| US-1.1 : 16 puis 8 caractères | OK | arrivée sur « Ma classe », « Ta classe est vide. Ajoute ton premier élève. » |
+| US-1.1 : 7 caractères | OK | « Le mot de passe doit faire 8 caractères au moins. » |
+| US-1.2 : mail déjà pris | OK | « Ce mail est déjà utilisé par un compte. Connecte-toi plutôt. » |
+| US-1.3 : mauvais mot de passe, mail inconnu | OK | même texte exact, « Mail ou mot de passe incorrect » |
+| US-1.5 (en partie) : navigateur fermé puis rouvert | OK | toujours connectée, élèves présents |
+| US-3.1 : A, B et un compte neuf | OK | aucun prénom d'un compte chez un autre |
+| US-3.2 : `regles-acces.test.mjs` | OK | 15 sur 15 ; 403 exacts pour B et le visiteur, lecture, liste, collection group, création, modification, suppression |
+| US-3.3 : vide, espaces seuls, 40 et 41 « é » | OK | messages « Indique le prénom de l'élève. » et « 40 caractères au plus. » ; 40 « é » ajoutés |
+| US-3.3 : `Zoé-Léa Ñ 😀`, prénom piégé `<img …>` | OK | affichés tels quels, aucune balise créée, aucune alerte, après rechargement aussi |
+| US-3.3 : ni nom ni date de naissance | OK | un seul champ « Prénom de l'élève » |
+
+- **ANO** : aucune. Non joué : double clic sur « Ajouter », mot de passe vide.
+- **Réserve du testeur levée** (règles déployées = fichier du dépôt) : `firebase.cmd deploy` répond « latest version of firebase/firestore.rules already up to date », puis toute la suite : 31 sur 31, couverture de `logique.js` 100 % des lignes.
+- **OBS** : choix 1 (écran « Ma classe » vide), 2 (déconnexion provisoire : mail et prénoms disparus, stockage d'authentification vide) et 3 (messages tous en français) validés. OBS-4 : un émoji compte pour 2 caractères, non écrit dans la spec, soumis à l'utilisateur. Mineur : `/favicon.ico` en 404, les icônes arrivent en tranche 7.
+- **Nettoyage** : les 2 comptes du testeur (`skools-testeur-…@example.com`), leurs élèves et leur classe supprimés du projet de dev.
