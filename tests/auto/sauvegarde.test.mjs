@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {
-  etatDepuisDocs, sauvegardeDepuisEtat, lireSauvegarde, nomSauvegarde, compterEvaluations, classeEnLigne, octets,
+  etatDepuisDocs, sauvegardeDepuisEtat, lireSauvegarde, nomSauvegarde, nomCopieAvantImport, compterEvaluations, classeEnLigne, octets,
   lots, planImport, importer, supprimerCompte, messageMotDePasse, resultatOubli, MESSAGE_OUBLI, verifierPrenom,
   verifierPrenoms, verifierTailleFichier, ELEVES_MAX, borne,
 } from "../../docs/js/logique.js";
@@ -59,6 +59,7 @@ test("US-8.3 : une classe sans niveaux s'exporte sans le champ niveaux et se rel
 
 test("DC-60 : nom du fichier skools-sauvegarde-AAAA-MM-JJ.json", () => {
   assert.strictEqual(nomSauvegarde(new Date(2026, 11, 6, 9)), "skools-sauvegarde-2026-12-06.json");
+  assert.strictEqual(nomCopieAvantImport(new Date(2026, 11, 6, 9, 5)), "skools-copie-avant-import-2026-12-06-09h05.json", "choix 51");
 });
 
 test("Choix 41 : compte des évaluations notées, tous niveaux", () => {
@@ -199,9 +200,9 @@ function etapesImport(reglages = {}) {
   const journal = [];
   const e = {
     journal,
-    copier: () => journal.push("copie"),
+    copier: (lu) => { journal.push("copie"); e.copie = lu; },
     attendreEnvois: () => { journal.push("attente"); return reglages.envoisBloques ? new Promise(() => {}) : Promise.resolve(); },
-    lireServeur: async () => { journal.push("lecture"); if (reglages.lectureEchoue) throw new Error("réseau"); return { classeExiste: reglages.classeAbsente ? false : true, eleves: [{ id: "s1" }, { id: "s2" }] }; },
+    lireServeur: async () => { journal.push("lecture"); if (reglages.lectureEchoue) throw new Error("réseau"); return { classeExiste: reglages.classeAbsente ? false : true, classe: reglages.classeAbsente ? null : { classe: { nom: "Serveur" } }, eleves: [{ id: "s1", prenom: "Ajouté ailleurs", evals: {} }, { id: "s2", prenom: "Connu", evals: {} }] }; },
     elevesAppareil: () => [{ id: "s2", taille: 2000 }, { id: "local", taille: 500 }],
     envoyer: (ops) => {
       const phase = ops[0].creer ? 2 : 1;
@@ -217,10 +218,14 @@ function etapesImport(reglages = {}) {
 }
 const etatImporte = () => lireSauvegarde(TEXTE_V1).etat;
 
-test("Choix 48 et DC-61 : copie d'abord, lecture sur le serveur, phase 1 attendue, puis créations", async () => {
+test("Choix 48, 50 et DC-61 : lecture sur le serveur, copie de ce qu'il rend, phase 1 attendue, puis créations", async () => {
   const e = etapesImport();
   assert.deepStrictEqual(await importer(etatImporte(), e), { ok: true, message: "Sauvegarde importée : 3 élèves." });
-  assert.deepStrictEqual(e.journal, ["copie", "attente", "lecture", "envoi1:s1", "envoi1:s2,local", "envoi1:classe", "envoi2:n1,n2,n3"], "s1, inconnu de l'appareil, part seul");
+  assert.deepStrictEqual(e.journal, ["attente", "lecture", "copie", "envoi1:s1", "envoi1:s2,local", "envoi1:classe", "envoi2:n1,n2,n3"], "s1, inconnu de l'appareil, part seul");
+  // M1 : l'élève ajouté sur un autre appareil, que celui-ci n'a pas encore reçu, est dans la copie avant d'être supprimé.
+  assert.strictEqual(e.copie.format, "skools-sauvegarde", "copier reçoit le fichier de sauvegarde (DC-61)");
+  assert.deepStrictEqual(e.copie.eleves.map(x => x.prenom).sort(), ["Ajouté ailleurs", "Connu"]);
+  assert.strictEqual(e.copie.classe.classe.nom, "Serveur");
 });
 
 test("US-8.3 : un seul élève importé s'écrit au singulier", async () => {
@@ -234,14 +239,14 @@ test("Choix 48 : si la copie de la classe actuelle ne se télécharge pas, rien 
   e.copier = () => { e.journal.push("copie ratée"); return false; };
   assert.deepStrictEqual(await importer(etatImporte(), e),
     { ok: false, message: "La copie de ta classe actuelle n'a pas pu être téléchargée. Rien n'a changé." });
-  assert.deepStrictEqual(e.journal, ["copie ratée"]);
+  assert.deepStrictEqual(e.journal, ["attente", "lecture", "copie ratée"]);
 });
 
 test("DC-61 : réseau absent avant de commencer : rien n'a changé", async () => {
   for (const r of [{ envoisBloques: true }, { lectureEchoue: true }]) {
     const e = etapesImport(r);
     assert.deepStrictEqual(await importer(etatImporte(), e), { ok: false, message: "Il faut du réseau pour importer. Rien n'a changé." });
-    assert.ok(!e.journal.some(l => l.startsWith("envoi")));
+    assert.ok(!e.journal.some(l => l.startsWith("envoi") || l === "copie"), "ni copie ni envoi sans réseau (choix 50)");
   }
 });
 

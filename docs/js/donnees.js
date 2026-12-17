@@ -6,6 +6,16 @@ import {
 } from "../vendor/firebase-13.5.1/firebase-firestore.js";
 import { champsEnPaires } from "./logique.js";
 
+// Un élève reçu (écoute ou lecture du serveur), mis en forme pour les écrans (DC-22) ; une seule mise en forme pour les deux.
+function eleveDepuisDoc(d) {
+  // creeLe est vide tant que la création attend le serveur : son estimation sert au tri (DC-22).
+  const data = d.data({ serverTimestamps: "estimate" });
+  const t = data.creeLe;
+  // DC-17 : création pas encore reçue par le serveur, l'élève est marqué « en attente d'envoi ».
+  const enAttente = d.data().creeLe === null;
+  return { id: d.id, prenom: data.prenom, niveau: data.niveau, evals: data.evals, creeLe: t && typeof t.toMillis === "function" ? t.toMillis() : null, enAttente };
+}
+
 export function creerDonnees(db, uid) {
   const refClasse = doc(db, "instits", uid);
   const colEleves = collection(db, "instits", uid, "eleves");
@@ -33,14 +43,7 @@ export function creerDonnees(db, uid) {
       arrets.push(onSnapshot(refClasse, { includeMetadataChanges: true },
         (s) => classe(s.exists() ? s.data() : null, { serveur: !s.metadata.fromCache, attente: s.metadata.hasPendingWrites ? 1 : 0 }), erreur));
       arrets.push(onSnapshot(colEleves, { includeMetadataChanges: true },
-        (qs) => eleves(qs.docs.map((d) => {
-          // creeLe est vide tant que la création attend le serveur : son estimation sert au tri (DC-22).
-          const data = d.data({ serverTimestamps: "estimate" });
-          const t = data.creeLe;
-          // DC-17 : création pas encore reçue par le serveur, l'élève est marqué « en attente d'envoi ».
-          const enAttente = d.data().creeLe === null;
-          return { id: d.id, prenom: data.prenom, niveau: data.niveau, evals: data.evals, creeLe: t && typeof t.toMillis === "function" ? t.toMillis() : null, enAttente };
-        }), { serveur: !qs.metadata.fromCache, attente: qs.docs.filter((d) => d.metadata.hasPendingWrites).length }), erreur));
+        (qs) => eleves(qs.docs.map(eleveDepuisDoc), { serveur: !qs.metadata.fromCache, attente: qs.docs.filter((d) => d.metadata.hasPendingWrites).length }), erreur));
     },
     // DC-37 : tenue quand tout ce qui attendait au moment de l'appel est arrivé au serveur.
     attendreEnvois: () => waitForPendingWrites(db),
@@ -48,10 +51,10 @@ export function creerDonnees(db, uid) {
     async existeSurServeur(id) {
       try { return (await getDocFromServer(doc(colEleves, id))).exists(); } catch { return null; }
     },
-    // Tranche 6 (DC-61, DC-62) : la classe existe-t-elle sur le serveur, et quels élèves y sont ? Rompue sans réseau.
+    // Tranche 6 (DC-61, DC-62) : la classe et les élèves, lus sur le serveur en entier (copie du choix 50). Rompue sans réseau.
     async lireServeur() {
       const [c, l] = await Promise.all([getDocFromServer(refClasse), getDocsFromServer(colEleves)]);
-      return { classeExiste: c.exists(), eleves: l.docs.map((d) => ({ id: d.id })) };
+      return { classeExiste: c.exists(), classe: c.exists() ? c.data() : null, eleves: l.docs.map(eleveDepuisDoc) };
     },
     // Un lot d'écritures de logique.js (planImport, supprimerCompte) en un envoi : la promesse est tenue quand le
     // serveur l'a reçu. Hors ligne, le lot attend dans la file de l'appareil et part au retour du réseau (DC-35).

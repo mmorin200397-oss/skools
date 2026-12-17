@@ -8,7 +8,7 @@ import {
   CLES, peutOuvrir, doitMarquer, liaison, etatSauvegarde, texteAvantClasse, lireReport, compterAttente, envoiRetarde,
   suiteRefus, messageEcriture, texteDeconnexion, existeAvecReessais, creerGuichet,
   NIVEAUX_CLASSE, nomClasseParDefaut, elevesDuNiveau, appliquerNiveaux, elevesQuiReviennent, classerEleve, decocherNiveau, deplacerEtDecocher, prefixePerso,
-  sauvegardeDepuisEtat, lireSauvegarde, nomSauvegarde, compterEvaluations, importer, supprimerCompte, verifierTailleFichier, octets, borne,
+  sauvegardeDepuisEtat, lireSauvegarde, nomSauvegarde, nomCopieAvantImport, compterEvaluations, importer, supprimerCompte, verifierTailleFichier, octets, borne,
   messageErreur,
 } from "./logique.js";
 
@@ -847,7 +847,6 @@ function vueReglages() {
         <button class="bouton secondaire large" data-action="telecharger-donnees">Télécharger mes données</button>
         <button class="bouton secondaire large" data-action="importer-sauvegarde">Importer une sauvegarde</button>
       </div>
-      <input type="file" id="fichier-sauvegarde" accept=".json,application/json" hidden>
     </section>
     <section class="bloc">
       <h2>Compte</h2>
@@ -1818,6 +1817,10 @@ function appliquerTheme() {
 }
 
 function installerEcouteurs() {
+  // Choix 52 : au retour depuis la messagerie, Réglages revérifie le mail (DC-65).
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && ui.onglet === "reglages") rafraichirCompte();
+  });
   const bloquerFantome = e => {
     const t = e.target instanceof Element ? e.target : null;
     if (!t) return;
@@ -2192,14 +2195,20 @@ async function choisirFichier(input) {
   if (oui && g === genEcrans) lancerImport(lu.etat);
 }
 // DC-61 : la feuille reste ouverte pendant l'import ; l'écran montre la classe importée à sa fermeture.
+// m6 : un second import pendant le premier ferait la copie d'une classe à moitié importée.
+let importEnCours = false;
 async function lancerImport(etat) {
+  if (importEnCours) { toast("Un import est déjà en cours."); return; }
   const d = donnees, g = genEcrans;
   ouvrirFeuille(`${teteFeuille("Import de la sauvegarde")}<p id="import-message" role="status">Import en cours… Garde l'appli ouverte.</p>
     <button class="bouton large" data-action="fermer-feuille">Fermer</button>`);
+  importEnCours = true;
+  // Choix 50 et 51 : importer donne la sauvegarde faite avec la classe lue sur le serveur.
+  const copier = sauvegarde => telecharger(JSON.stringify(sauvegarde), nomCopieAvantImport(new Date()));
   const r = await importer(etat, {
-    copier: copierClasse, attendreEnvois: () => d.attendreEnvois(), lireServeur: () => d.lireServeur(), elevesAppareil,
+    copier, attendreEnvois: () => d.attendreEnvois(), lireServeur: () => d.lireServeur(), elevesAppareil,
     envoyer: ops => d.envoyerLot(ops), nouvelId: () => nouvelId("e_"), borne,
-  });
+  }).finally(() => { importEnCours = false; });
   if (g !== genEcrans) return;
   const msg = $("#import-message");
   if (msg && $("#feuille").open) msg.textContent = r.message;
@@ -2231,7 +2240,9 @@ async function lancerSuppression() {
     effacerAppareil: () => c.effacer("Ton compte et toutes ses données sont supprimés."), borne,
   });
   if (r.ok || g !== genEcrans) return;
-  delete b.dataset.enCours; b.textContent = "Supprimer définitivement"; b.disabled = !champ.value; m.textContent = r.message;
+  delete b.dataset.enCours; b.textContent = "Supprimer définitivement"; b.disabled = !champ.value;
+  if (m.isConnected && $("#feuille").open) m.textContent = r.message;
+  else toast(r.message); // m1 : feuille fermée pendant la séquence
 }
 // DC-65 : emailVerified n'est à jour qu'après reload ; Réglages se redessine si rien n'est en cours de saisie.
 function rafraichirCompte() {

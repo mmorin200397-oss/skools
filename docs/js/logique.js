@@ -514,6 +514,8 @@ export const MESSAGE_OUBLI = "Si un compte existe pour cette adresse, un mail vi
 export const octets = x => new TextEncoder().encode(JSON.stringify(x)).length;
 export const verifierTailleFichier = n => (n > TAILLE_FICHIER_MAX ? "Ce fichier est trop gros pour une sauvegarde Skools." : null);
 export const nomSauvegarde = d => `skools-sauvegarde-${aujourdhui(d)}.json`;
+// Choix 51 : la copie faite avant un import ne se confond pas avec une sauvegarde.
+export const nomCopieAvantImport = d => `skools-copie-avant-import-${aujourdhui(d)}-${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}.json`;
 export const compterEvaluations = etat => Object.values(etat.evals).reduce((t, ev) => t + Object.values(ev).filter(x => x.n).length, 0);
 
 // La classe telle qu'elle s'écrit en ligne (DC-22, DC-47) ; niveaux null : la classe n'en a pas.
@@ -624,7 +626,6 @@ async function envoyerLots(liste, e, ms) {
 const IMPORT_REFUSE = "L'import n'a pas pu se terminer. Importe de nouveau le même fichier : ta classe actuelle est dans tes téléchargements.";
 // DC-61, choix 40, 48 : étapes données par l'appli (copier, attendreEnvois, lireServeur, elevesAppareil, envoyer, nouvelId, borne).
 export async function importer(etatImporte, e) {
-  if (e.copier() === false) return { ok: false, message: "La copie de ta classe actuelle n'a pas pu être téléchargée. Rien n'a changé." };
   let serveur;
   try {
     await e.borne(e.attendreEnvois(), 15000);
@@ -633,6 +634,9 @@ export async function importer(etatImporte, e) {
     return { ok: false, message: "Il faut du réseau pour importer. Rien n'a changé." };
   }
   if (!serveur.classeExiste) return { ok: false, message: "Ta classe n'existe pas encore sur le serveur. Recharge la page, puis réessaie. Rien n'a changé." };
+  // Choix 48 et 50 : la copie est faite avec ce que le serveur vient de rendre, donc avec tout ce que la phase 1 supprime.
+  const copie = sauvegardeDepuisEtat(etatDepuisDocs(serveur.classe ?? null, serveur.eleves), new Date());
+  if (e.copier(copie) === false) return { ok: false, message: "La copie de ta classe actuelle n'a pas pu être téléchargée. Rien n'a changé." };
   const plan = planImport(fusionner(serveur.eleves, e.elevesAppareil()), etatImporte, e.nouvelId);
   const r1 = await envoyerLots(plan.phase1, e, 60000);
   if (r1 === "delai") return { ok: false, message: "L'import attend le réseau. Les élèves du fichier ne sont pas encore créés : quand le réseau revient, importe de nouveau le même fichier." };
