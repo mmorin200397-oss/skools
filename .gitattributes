@@ -1,0 +1,2 @@
+# Tranche 7 (DC-77) : octets de docs/ servis tels quels, sans conversion des fins de ligne
+docs/** -text
