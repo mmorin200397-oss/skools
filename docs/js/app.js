@@ -11,8 +11,31 @@ import {
 } from "../vendor/firebase-13.5.1/firebase-firestore.js";
 import { CONFIG_DEV, CONFIG_REEL, HOTE_REEL } from "./config.js";
 import { choisirConfig, messageErreur, verifierInscription, clesAEffacer, demarrageAppareil, CLES, resultatOubli } from "./logique.js";
+import { inscrireServiceWorker, estLeServiceWorker } from "./logique.js";
 import { creerDonnees } from "./donnees.js";
 import { demarrerEcrans, arreterEcrans } from "./ecrans.js";
+
+// DC-80 (tranche 7) : service worker inscrit sans attendre ni bloquer la connexion ; sur le PC, seulement sur le port
+// d'essai 3234, ailleurs sur le PC il est retiré (jamais l'outil d'essai de la tranche 3, qui a un autre nom).
+if ("serviceWorker" in navigator) {
+  if (inscrireServiceWorker(location.hostname, location.port)) {
+    const inscrire = () => navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((inscription) => {
+      // Choix 55 : une appli restée en arrière-plan regarde au retour si une nouvelle version est publiée.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") inscription.update().catch(() => {});
+      });
+    }).catch(() => {});
+    if (document.readyState === "complete") inscrire();
+    else addEventListener("load", inscrire, { once: true });
+  } else {
+    navigator.serviceWorker.getRegistrations().then((inscriptions) => inscriptions.forEach((i) => {
+      const w = i.active || i.waiting || i.installing;
+      if (w && estLeServiceWorker(w.scriptURL)) i.unregister();
+    })).catch(() => {});
+    // Ses caches ne servent plus à rien ici (jamais celui de l'outil d'essai, « essai-hors-ligne »).
+    caches.keys().then((noms) => noms.filter((n) => n.startsWith("skools-app-")).forEach((n) => caches.delete(n))).catch(() => {});
+  }
+}
 
 const app = initializeApp(choisirConfig(location.hostname, { dev: CONFIG_DEV, reel: CONFIG_REEL, hoteReel: HOTE_REEL }));
 const auth = getAuth(app); // session gardée sur l'appareil jusqu'à « Se déconnecter » (US-1.5)

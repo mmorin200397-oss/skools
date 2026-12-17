@@ -526,3 +526,26 @@ test("ANO-1 : après une réponse, la demande suivante est indépendante", () =>
   assert.strictEqual(a.lue(), false);
   assert.strictEqual(b.lue(), true);
 });
+
+// Tranche 7, DC-80 : service worker inscrit partout sauf sur le PC, où seul le port d'essai 3234 l'a.
+import { inscrireServiceWorker, estLeServiceWorker } from "../../docs/js/logique.js";
+
+test("US-2.3 (DC-80) : service worker inscrit sur le site publié et le réseau local", () => {
+  assert.strictEqual(inscrireServiceWorker("maxou.github.io", ""), true);
+  assert.strictEqual(inscrireServiceWorker("192.168.1.20", "3232"), true);
+});
+
+test("US-2.3 (DC-80) : sur le PC, seulement sur le port d'essai 3234", () => {
+  for (const hote of ["localhost", "127.0.0.1", "[::1]"]) {
+    assert.strictEqual(inscrireServiceWorker(hote, "3234"), true, hote);
+    for (const port of ["3231", "3232", "3233", ""]) assert.strictEqual(inscrireServiceWorker(hote, port), false, hote + ":" + port);
+  }
+});
+
+test("US-2.3 (DC-80) : seul sw.js est reconnu comme le service worker de Skools, pas l'outil d'essai", () => {
+  assert.strictEqual(estLeServiceWorker("http://127.0.0.1:3232/sw.js"), true);
+  assert.strictEqual(estLeServiceWorker("https://maxou.github.io/skools/sw.js"), true);
+  assert.strictEqual(estLeServiceWorker("http://127.0.0.1:3232/essai-hors-ligne-sw.js"), false);
+  assert.strictEqual(estLeServiceWorker("http://127.0.0.1:3232/sw.js.bak"), false);
+  assert.strictEqual(estLeServiceWorker(""), false);
+});

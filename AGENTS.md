@@ -14,6 +14,9 @@ Appli web installable (PWA) de suivi des compétences en maternelle (PS, MS, GS)
   `firebase.cmd deploy --only firestore:rules --project skools-dev-bf09c; if ($?) { node --test --experimental-test-coverage tests/auto/ }`
 - Le test `tests/auto/regles-acces.test.mjs` crée puis supprime des comptes inventés (`@example.com`) sur le projet de dev, avec l'accord de l'utilisateur (2026-12-16). Il refuse de tourner sur un autre projet.
 - Serveur local de dev : `python -m http.server 3232 --bind 127.0.0.1 --directory docs` (configuration `skools-dev` de `.claude/launch.json`).
+- **Après tout changement dans `docs/`** : `node outils/version-sw.mjs` (version et liste des fichiers du service worker, DC-77) ; sinon le test `service-worker.test.mjs` échoue.
+- **Avant chaque envoi sur GitHub** : `git status --porcelain docs` vide (un fichier non commité listé dans `sw.js` ferait échouer toutes les installations), suite au vert, accord de l'utilisateur.
+- Service worker : inscrit seulement sur le port d'essai **3234** du PC (copie de `docs/` dans `_local/`) ; jamais sur 3232 ni 3231, où il est retiré (DC-80).
 
 ## Règles absolues
 - **Vraies données** : le projet Firebase réel n'est jamais utilisé pour tester. Tests et dev : projet Firebase de dev, comptes et élèves inventés.

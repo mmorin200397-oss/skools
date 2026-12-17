@@ -2,6 +2,7 @@
 // Recopiés par un script depuis l'ancienne page, jamais retapés (DC-28) ; le script reste hors du dépôt, car il lit l'ancienne version.
 // Affichage : du HTML en texte, dans ce fichier seulement, chaque texte venu de la base ou de la saisie passant par esc() (DC-26).
 // Données : lues par deux abonnements, écrites geste par geste par enregistrer() (DC-23, DC-24, DC-33), via donnees.js.
+import { VERSION } from "./version.js"; // tranche 7, choix 54 : écrit par outils/version-sw.mjs
 import {
   NIVEAUX, IDS_NIVEAUX, MOIS, esc, ordreMois, aujourdhui, couper, egal,
   etatDepuisDocs, ecrituresEntre, nouvelleEvaluation, verifierPrenom, verifierPrenoms,
@@ -854,12 +855,13 @@ function vueReglages() {
       ${compte ? (compte.verifie() ? `<p>Mail vérifié</p>`
         : `<p>Mail pas encore vérifié</p><div class="pile"><button class="bouton secondaire large" data-action="renvoyer-mail">Renvoyer le mail</button></div>`) : ""}
       <div class="pile">
+        <a class="bouton secondaire large" href="aide.html">Installer Skools, mises à jour</a>
         <a class="bouton secondaire large" href="donnees.html">Tes données : ce que Skools garde</a>
         <button class="bouton secondaire large" data-action="deconnexion">Se déconnecter</button>
         <button class="bouton danger large" data-action="supprimer-compte">Supprimer mon compte</button>
       </div>
     </section>
-    <p class="version">Skools, version 1</p>
+    <p class="version">Skools, version 1 · ${esc(VERSION)}</p>
   </div>`;
 }
 

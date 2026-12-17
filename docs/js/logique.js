@@ -51,6 +51,16 @@ export function choisirConfig(hote, { dev, reel, hoteReel }) {
   return reel && hoteReel && hote === hoteReel ? reel : dev;
 }
 
+// DC-80 (tranche 7) : sur le PC, le service worker (cache d'abord) n'est inscrit que sur le port d'essai 3234, pour que
+// développement (3232) et recette (3231) voient toujours les derniers fichiers. Partout ailleurs, il est inscrit.
+const HOTES_LOCAUX = ["localhost", "127.0.0.1", "[::1]"];
+export const PORT_ESSAI_SW = "3234";
+export const inscrireServiceWorker = (hote, port) => !HOTES_LOCAUX.includes(hote) || String(port) === PORT_ESSAI_SW;
+// Le service worker de Skools est « …/sw.js » ; l'outil d'essai de la tranche 3 a un autre nom et n'est jamais touché.
+export function estLeServiceWorker(scriptURL) {
+  try { return new URL(scriptURL).pathname.endsWith("/sw.js"); } catch { return false; }
+}
+
 /* =====================================================================
    Tranche 2 : outils partagés avec les écrans (DC-26, DC-33)
    ===================================================================== */
