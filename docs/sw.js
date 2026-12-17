@@ -1,7 +1,7 @@
 // Skools, tranche 7 : service worker (DC-76 à DC-79). Garde les fichiers de l'appli pour l'ouvrir sans réseau.
 // VERSION et FICHIERS sont écrits par « node outils/version-sw.mjs » : ne pas les changer à la main (un test le vérifie).
 // Firebase (Auth, Firestore) et toute autre adresse passent sans lui : rien de Firebase n'entre dans ce cache.
-const VERSION = "ef386269342e";
+const VERSION = "8c240d7b5db4";
 const FICHIERS = [
   "aide.html",
   "css/skools.css",
